@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=8701861c22';
-import {createLatency} from './latency.mjs?v=8701861c22';
-import {createZulip, createEvents} from './zulip.mjs?v=8701861c22';
-import {createVoice} from './voice.mjs?v=8701861c22';
-import {createPlayer} from './player.mjs?v=8701861c22';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=8701861c22';
-import {createModel, parsed, itemsOf} from './model.mjs?v=8701861c22';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=8701861c22';
-import {store} from './store.mjs?v=8701861c22';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=8701861c22';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=8701861c22';
-import {createReads} from './reads.mjs?v=8701861c22';
-import {createVoiceControl} from './voicecontrol.mjs?v=8701861c22';
-import {createDictation} from './dictation.mjs?v=8701861c22';
-import {rankTopics, similarText} from './grammar.mjs?v=8701861c22';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=8701861c22';
+import {createLog} from './log.mjs?v=c840c003cc';
+import {createLatency} from './latency.mjs?v=c840c003cc';
+import {createZulip, createEvents} from './zulip.mjs?v=c840c003cc';
+import {createVoice} from './voice.mjs?v=c840c003cc';
+import {createPlayer} from './player.mjs?v=c840c003cc';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=c840c003cc';
+import {createModel, parsed, itemsOf} from './model.mjs?v=c840c003cc';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=c840c003cc';
+import {store} from './store.mjs?v=c840c003cc';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=c840c003cc';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=c840c003cc';
+import {createReads} from './reads.mjs?v=c840c003cc';
+import {createVoiceControl} from './voicecontrol.mjs?v=c840c003cc';
+import {createDictation} from './dictation.mjs?v=c840c003cc';
+import {rankTopics, similarText} from './grammar.mjs?v=c840c003cc';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=c840c003cc';
 
-const BUILD = 'v2.0-8701861c22';
+const BUILD = 'v2.0-c840c003cc';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -700,14 +700,17 @@ $('attach-input').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   if (!files.length) return;
   toast(t('toast.uploading', {n: files.length}));
+  $('attach').classList.add('busy');   // 🧑 buttons show they are loading
   const links = [];
+  try {
   for (const file of files) {
     const form = new FormData(); form.append('file', file, file.name || `photo-${Date.now()}`);
     const up = await zulip.call('POST', 'user_uploads', form, {timeoutMs: 120000});
     log('att', `upload ${file.name} ${file.size}B: ${up.ok ? 'ok' : up.error}`);
     if (up.ok) links.push(`[${(file.name || 'file').replace(/[\[\]]/g, '')}](${up.data.uri})`);
-    else { cue('error'); toast(t('toast.uploadFailed', {name: file.name, error: up.error})); }
+    else { cue('error'); flash('✕'); toast(t('toast.uploadFailed', {name: file.name, error: up.error})); }
   }
+  } finally { $('attach').classList.remove('busy'); }
   if (!links.length) return;
   draftEl.value = [draftEl.value.trimEnd(), ...links].filter(Boolean).join('\n'); autosize(); saveDraft();
   toast(links.length > 1 ? t('toast.attachedN') : t('toast.attached1'));
@@ -831,9 +834,12 @@ function removeLocal(l) { locals.set(l.topic, (locals.get(l.topic) ?? []).filter
 function refreshLocal(l) { if (l.topic !== current) return; const old = l.node; const fresh = localEl(l); old?.replaceWith(fresh); }
 
 /** Sends `l`; failures requeue it with backoff (and at once when the connection returns) so it never needs a manual retry unless 8 attempts failed. */
+let sending = 0;
+/** The send button spins while any message is on its way. */
+function sendBusy(d) { sending = Math.max(0, sending + d); $('send').classList.toggle('busy', sending > 0); }
 async function deliver(l) {
   if (l.inflight) return;
-  l.inflight = true; l.state = 'sending'; refreshLocal(l); saveOutbox();
+  l.inflight = true; l.state = 'sending'; refreshLocal(l); saveOutbox(); sendBusy(+1);
   try {
     if (l.uncertain && !l.items) {
       const found = await zulip.call('GET', 'messages', {narrow: topicQuery(l.topic), anchor: 'newest', num_before: 5, num_after: 0, apply_markdown: false});
@@ -853,7 +859,7 @@ async function deliver(l) {
     l.attempts = (l.attempts ?? 0) + 1;
     if (l.attempts <= 8) { l.state = 'queued'; refreshLocal(l); setTimeout(() => { if (l.state === 'queued') deliver(l); }, Math.min(1500 * 2 ** l.attempts, 15000)); }
     else { l.state = 'failed'; refreshLocal(l); cue('error'); toast(r.error); }
-  } finally { l.inflight = false; }
+  } finally { l.inflight = false; sendBusy(-1); }
 }
 
 // ---- controls ----
