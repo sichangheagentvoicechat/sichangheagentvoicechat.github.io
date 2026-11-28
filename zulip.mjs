@@ -1,6 +1,6 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=6fdcba70f6';
+import {t} from './i18n.mjs?v=21fa202208';
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** `call` resolves to `{ok: true, data}` or `{ok: false, kind: 'network'|'timeout'|'aborted'|'http', status, code, error, uncertain}`. */
