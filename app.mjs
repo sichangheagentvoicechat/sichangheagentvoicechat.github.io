@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=7a149a6fec';
-import {createLatency} from './latency.mjs?v=7a149a6fec';
-import {createZulip, createEvents} from './zulip.mjs?v=7a149a6fec';
-import {createVoice} from './voice.mjs?v=7a149a6fec';
-import {createPlayer} from './player.mjs?v=7a149a6fec';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=7a149a6fec';
-import {createModel, parsed, itemsOf} from './model.mjs?v=7a149a6fec';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=7a149a6fec';
-import {store} from './store.mjs?v=7a149a6fec';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=7a149a6fec';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=7a149a6fec';
-import {createReads} from './reads.mjs?v=7a149a6fec';
-import {createVoiceControl} from './voicecontrol.mjs?v=7a149a6fec';
-import {createDictation} from './dictation.mjs?v=7a149a6fec';
-import {rankTopics, similarText} from './grammar.mjs?v=7a149a6fec';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=7a149a6fec';
+import {createLog} from './log.mjs?v=380f1d0541';
+import {createLatency} from './latency.mjs?v=380f1d0541';
+import {createZulip, createEvents} from './zulip.mjs?v=380f1d0541';
+import {createVoice} from './voice.mjs?v=380f1d0541';
+import {createPlayer} from './player.mjs?v=380f1d0541';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=380f1d0541';
+import {createModel, parsed, itemsOf} from './model.mjs?v=380f1d0541';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=380f1d0541';
+import {store} from './store.mjs?v=380f1d0541';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=380f1d0541';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=380f1d0541';
+import {createReads} from './reads.mjs?v=380f1d0541';
+import {createVoiceControl} from './voicecontrol.mjs?v=380f1d0541';
+import {createDictation} from './dictation.mjs?v=380f1d0541';
+import {rankTopics, similarText} from './grammar.mjs?v=380f1d0541';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=380f1d0541';
 
-const BUILD = 'v2.0-7a149a6fec';
+const BUILD = 'v2.0-380f1d0541';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -761,6 +761,7 @@ const dictation = createDictation({
   voiceDown: () => voiceState.ok === false, isLive: () => events.info().state === 'live',
 });
 $('composer').onsubmit = event => {
+  if (!zulip.isOnline() && !dictation.active()) { event.preventDefault(); flash('✕'); toast(t('offline.skip')); log('app', 'send while offline: not sent, kept in the draft'); return; }
   event.preventDefault();
   if (dictation.active()) { dictation.stop({send: true}); return; }
   send();
@@ -964,6 +965,9 @@ function renderConn(info) {
   lastState = info.state;
   const limited = !!zulip.rateLimitedForMs(); if (limited && !wasLimited) cue('limited'); wasLimited = limited;
   const down = info.state === 'retrying' || info.state === 'offline';
+  zulip.setOnline(!down, info.state === 'offline');
+  document.body.classList.toggle('offline', down);
+  if (down && player.position().status === 'loading') { log('audio', 'connection lost while loading: stopped (tap play to retry)'); player.pause(); flash('✕'); }
   $('net').hidden = !down && !zulip.rateLimitedForMs();
   $('net').textContent = zulip.rateLimitedForMs() ? t('net.limited', {s: Math.ceil(zulip.rateLimitedForMs() / 1000)}) : t('net.off');
   if (info.state === 'live') for (const list of locals.values()) for (const l of list) if (l.state === 'queued' || l.state === 'failed') { l.attempts = 0; deliver(l); }
@@ -1082,6 +1086,17 @@ addEventListener('keydown', e => {
   action();
 });
 
+// ---- offline: server-only controls are dimmed; a tap shows ✕ and does nothing ----
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-needs-server]');
+  if (!b || zulip.isOnline()) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  flash('✕'); toast(t('offline.skip'));
+  log('app', `tap on ${b.id} while offline: not done`);
+}, true);
+// every button acknowledges the tap at once, before its action finishes
+document.addEventListener('pointerdown', e => { const b = e.target.closest?.('button'); if (!b) return; b.classList.remove('tapped'); void b.offsetWidth; b.classList.add('tapped'); }, true);
+
 // ---- update notice: a page never updates itself; tell the user when a newer build is published ----
 let updateShown = false;
 async function checkForUpdate() {
@@ -1092,8 +1107,15 @@ async function checkForUpdate() {
     const latest = r.ok ? (await r.text()).trim() : '';
     if (/^[0-9a-f]{10}$/.test(latest) && latest !== mine) { updateShown = true; log('app', `update available: ${mine} -> ${latest}`); showBanner(t('banner.update'), 'tap', () => location.reload()); }
   } catch { /* offline: try again later */ }
+  if (updateShown) reloadWhenIdle();
 }
-setTimeout(checkForUpdate, 8000); setInterval(checkForUpdate, 300000);
+/** 🧑 phone kept running an old build after fixes shipped: reload by itself once nothing is going on (no playback, no input session, empty draft); the outbox is in localStorage, so nothing is lost. */
+function reloadWhenIdle() {
+  const st = player.position().status;
+  const idle = !['playing', 'loading'].includes(st) && !vctl.userSpeaking() && !dictation.active() && !draftEl.value.trim();
+  if (idle || document.visibilityState === 'hidden') { log('app', `reloading for the update (player ${st}, page ${document.visibilityState})`); location.reload(); }
+}
+setTimeout(checkForUpdate, 8000); setInterval(checkForUpdate, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 
 // ---- start ----
