@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=21fa202208';
-import {createKeywordSpotter} from './kws.mjs?v=21fa202208';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=21fa202208';
-import {t as tr, getLang} from './i18n.mjs?v=21fa202208';
-import {itemsOf} from './model.mjs?v=21fa202208';
-import {$, toast} from './chrome.mjs?v=21fa202208';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=7a149a6fec';
+import {createKeywordSpotter} from './kws.mjs?v=7a149a6fec';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=7a149a6fec';
+import {t as tr, getLang} from './i18n.mjs?v=7a149a6fec';
+import {itemsOf} from './model.mjs?v=7a149a6fec';
+import {$, toast} from './chrome.mjs?v=7a149a6fec';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=21fa202208';
+  navCommand, choiceAnswer, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=7a149a6fec';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
@@ -26,7 +26,7 @@ const CHOICE_MS = 20000;
 const LATE_HIT_WAIT_MS = 600;   // the on-device spotter can report a start word up to ~0.5 s after the clip ended; a clip is never judged keyword-less before that
 const EMPTY_GRACE_MS = 3000;
 const START_MIN_SPEECH_MS = 250, START_MAX_NO_SPEECH = 0.6, START_MIN_LOGPROB = -1.0;
-const PIECE_MAX_CALLS_PER_MIN = 60;   // live refreshes of the growing piece stop when Zulip calls this minute pass this (Zulip allows ~200)
+const PIECE_MAX_CALLS_PER_MIN = 30, PIECE_TIGHT_CALLS_PER_MIN = 15;   // live refreshes of the growing piece stop when Zulip calls this minute pass this (Zulip allows ~200: a piece refresh is 2 calls); past the second, pieces grow longer and refresh less often
 const UPLOADS_PER_MIN = 8, EMPTY_RUN_BACKOFF = 3, BACKOFF_MS = 60000;
 /** Mode names as the human reads them (help text and toasts); rename here only. Log keys stay `command mode` etc. */
 const COMMAND_SOUND_MS = EARCON_NOTES.command.length * EARCON_NOTE_S * 1000;
@@ -100,7 +100,7 @@ export function createVoiceControl(ctx) {
 
   const recorder = createRecorder({
     pieceMsPerAudioS: () => voice.sttMsPerAudioS(),
-    log, partialReady: () => !pieceBusy && !zulip.rateLimitedForMs() && !zulip.lowBudget() && zulip.callsLastMinute() < PIECE_MAX_CALLS_PER_MIN, onClip: ctx.onClip, onLevel: ctx.onLevel, onBarge, onCommandClip,
+    log, pieceTight: () => zulip.lowBudget() || zulip.callsLastMinute() > PIECE_TIGHT_CALLS_PER_MIN, partialReady: () => !pieceBusy && !zulip.rateLimitedForMs() && !zulip.lowBudget() && zulip.callsLastMinute() < PIECE_MAX_CALLS_PER_MIN, onClip: ctx.onClip, onLevel: ctx.onLevel, onBarge, onCommandClip,
     onSpeechOnset: () => { lastVoiceMs = Date.now(); if (!kwsSpotter.ready()) return; for (const w of kwsSpotter.restart(0.6)) onKwsHit(w); if (vc?.mode === 'command' || choiceOpen()) for (const tag of kwsSpotter.restartCommands(0.6)) onCommandHit(tag); },
     onKwsAudio: samples => { for (const w of kwsSpotter.feed(samples)) onKwsHit(w); if (vc?.mode === 'command' || choiceOpen()) for (const tag of kwsSpotter.feedCommands(samples)) onCommandHit(tag); },
     onEarcon: kind => { lastPulseMs = Date.now(); player.earcon(EARCON_NOTES[kind], EARCON_NOTE_S, EARCON_GAIN[kind] ?? 0.45); try { navigator.vibrate?.(kind === 'cancel' ? [60, 40, 60] : 0); } catch { /* unsupported (iOS) */ } if (lastHitAt && Date.now() - lastHitAt < 1500) log('lat', `local hit -> ${kind} sound started in ${Date.now() - lastHitAt}ms`); },

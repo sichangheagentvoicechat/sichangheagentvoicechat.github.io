@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=21fa202208';
-import {createLatency} from './latency.mjs?v=21fa202208';
-import {createZulip, createEvents} from './zulip.mjs?v=21fa202208';
-import {createVoice} from './voice.mjs?v=21fa202208';
-import {createPlayer} from './player.mjs?v=21fa202208';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=21fa202208';
-import {createModel, parsed, itemsOf} from './model.mjs?v=21fa202208';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=21fa202208';
-import {store} from './store.mjs?v=21fa202208';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=21fa202208';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=21fa202208';
-import {createReads} from './reads.mjs?v=21fa202208';
-import {createVoiceControl} from './voicecontrol.mjs?v=21fa202208';
-import {createDictation} from './dictation.mjs?v=21fa202208';
-import {rankTopics, similarText} from './grammar.mjs?v=21fa202208';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=21fa202208';
+import {createLog} from './log.mjs?v=7a149a6fec';
+import {createLatency} from './latency.mjs?v=7a149a6fec';
+import {createZulip, createEvents} from './zulip.mjs?v=7a149a6fec';
+import {createVoice} from './voice.mjs?v=7a149a6fec';
+import {createPlayer} from './player.mjs?v=7a149a6fec';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=7a149a6fec';
+import {createModel, parsed, itemsOf} from './model.mjs?v=7a149a6fec';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=7a149a6fec';
+import {store} from './store.mjs?v=7a149a6fec';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=7a149a6fec';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=7a149a6fec';
+import {createReads} from './reads.mjs?v=7a149a6fec';
+import {createVoiceControl} from './voicecontrol.mjs?v=7a149a6fec';
+import {createDictation} from './dictation.mjs?v=7a149a6fec';
+import {rankTopics, similarText} from './grammar.mjs?v=7a149a6fec';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=7a149a6fec';
 
-const BUILD = 'v2.0-21fa202208';
+const BUILD = 'v2.0-7a149a6fec';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -77,7 +77,7 @@ if (cache) {   // an older build cached channel-topic messages twice (also witho
   for (const list of Object.values(cache.msgs ?? {})) for (const m of list) if (m.t0 !== undefined) keyInfo.set(m.subject, {streamId: m.stream_id, topic: m.t0}); model.restore(cache); current ??= cache.current; }
 
 const player = createPlayer({
-  log, voice,
+  log, voice, mayPlay: () => !vctl.userSpeaking() && !dictation.active(), budgetTight: () => !!zulip.rateLimitedForMs() || zulip.lowBudget() || zulip.callsLastMinute() > 30,
   onItemStart(item) { userHold = false; log('audio', `start ${item.key}`); lat.finish('play:' + item.msgId, 'ready+playing'); if (burst?.pending) return; store.set('voice2-pos', {topic: current, msgId: item.msgId, idx: item.idx}); store.set('voice2-last', {topic: current, msgId: item.msgId, idx: item.idx}); if (after(item, watermark())) store.set(wmKey(current), {msgId: item.msgId, idx: item.idx}); pausedItem = {topic: current, msgId: item.msgId, idx: item.idx}; const before = model.unreadAgentMessages(current).filter(m => m.id < item.msgId).map(m => m.id); if (before.length) markRead(before); nowMsgId = item.msgId; nowIdx = item.idx; highlight(); if (follow) scrollToNow(); updateJump(); setMediaSession(item); },
   onItemEnd(item) {
     if (!item.last) { if (burst) log('read', `chunk ${item.key} ended mid-skip (not last)`); return; }
@@ -572,7 +572,7 @@ function renderTransport({status, error}) {
   $('play').dataset.state = status;
   try { navigator.mediaSession.playbackState = status === 'playing' || status === 'loading' ? 'playing' : status === 'paused' ? 'paused' : 'none'; } catch { /* unsupported */ }
   $('play').setAttribute('aria-label', status === 'playing' ? t('pause') : t('play'));
-  if (status === 'error') showBanner(t('banner.waitAudio', {error}), 'warn', () => player.retry());
+  if (status === 'error') showBanner(zulip.rateLimitedForMs() ? t('net.limited', {s: Math.ceil(zulip.rateLimitedForMs() / 1000)}) : t('banner.waitAudio', {error}), 'warn', () => player.retry());
   else if (status === 'blocked') showBanner(t('banner.resume'), 'tap', () => player.unlock());
   else if (bannerKind() === 'err') hideBanner();
   $('dock').classList.toggle('min', status === 'idle' && scrolledAway);
@@ -957,7 +957,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 // ---- connection and debug ----
 let lastState = 'connecting', lastAutoLogMs = 0, wasLimited = false;
 /** Every problem has its own sound (600-1600 Hz, played on the app's audio element): empty = nothing was sent, error = gave up, limited = Zulip rate limit. */
-function cue(kind) { player.earcon(EARCON_NOTES[kind], EARCON_NOTE_S); }
+function cue(kind) { if (vctl.userSpeaking() || dictation.active()) { log('audio', `cue ${kind} not played: the human is in an input session (shown on screen instead)`); return; } player.earcon(EARCON_NOTES[kind], EARCON_NOTE_S); }
 function renderConn(info) {
   // After an outage the timeline is the evidence; send it once (at most every 2 min).
   if (info.state === 'live' && lastState !== 'live' && lastState !== 'connecting' && Date.now() - lastAutoLogMs > 120000 && cfg.relayStreamId) { lastAutoLogMs = Date.now(); sendLog('reconnected after ' + lastState); }
