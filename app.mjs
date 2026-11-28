@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=380f1d0541';
-import {createLatency} from './latency.mjs?v=380f1d0541';
-import {createZulip, createEvents} from './zulip.mjs?v=380f1d0541';
-import {createVoice} from './voice.mjs?v=380f1d0541';
-import {createPlayer} from './player.mjs?v=380f1d0541';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=380f1d0541';
-import {createModel, parsed, itemsOf} from './model.mjs?v=380f1d0541';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=380f1d0541';
-import {store} from './store.mjs?v=380f1d0541';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=380f1d0541';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=380f1d0541';
-import {createReads} from './reads.mjs?v=380f1d0541';
-import {createVoiceControl} from './voicecontrol.mjs?v=380f1d0541';
-import {createDictation} from './dictation.mjs?v=380f1d0541';
-import {rankTopics, similarText} from './grammar.mjs?v=380f1d0541';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=380f1d0541';
+import {createLog} from './log.mjs?v=8701861c22';
+import {createLatency} from './latency.mjs?v=8701861c22';
+import {createZulip, createEvents} from './zulip.mjs?v=8701861c22';
+import {createVoice} from './voice.mjs?v=8701861c22';
+import {createPlayer} from './player.mjs?v=8701861c22';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=8701861c22';
+import {createModel, parsed, itemsOf} from './model.mjs?v=8701861c22';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=8701861c22';
+import {store} from './store.mjs?v=8701861c22';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=8701861c22';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=8701861c22';
+import {createReads} from './reads.mjs?v=8701861c22';
+import {createVoiceControl} from './voicecontrol.mjs?v=8701861c22';
+import {createDictation} from './dictation.mjs?v=8701861c22';
+import {rankTopics, similarText} from './grammar.mjs?v=8701861c22';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=8701861c22';
 
-const BUILD = 'v2.0-380f1d0541';
+const BUILD = 'v2.0-8701861c22';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -539,12 +539,15 @@ function interrupted(reason) {
   lastInterruptMs = Date.now();
   player.earcon(EARCON_NOTES.interrupted, EARCON_NOTE_S);
 }
+let ambientStops = 0, lastWaitTickMs = 0, lastStatus = 'idle';
 /** Every second: is the user waiting for audio (loading or retrying, queue not empty)? After 5 s, a soft ambient pad fades in; it fades out when audio plays or the wait ends. */
 setInterval(() => {
   const {status} = player.position(), waiting = (status === 'loading' || status === 'error' || status === 'blocked') && !vctl.userSpeaking() && !vctl.sessionOpen() && !dictation.active();
-  if (!waiting) { waitingSinceMs = 0; if (player.ambientOn()) { log('audio', 'waiting sound off'); player.ambient(false); } return; }
+  if (!waiting) { waitingSinceMs = 0; ambientStops = 0; if (player.ambientOn()) { log('audio', 'waiting sound off'); player.ambient(false); } return; }
   waitingSinceMs ||= Date.now();
-  if (player.ambientKeep()) log('audio', 'waiting sound had stopped by itself: restarted');
+  if (player.ambientKeep()) { ambientStops++; log('audio', 'waiting sound had stopped by itself: restarted'); }
+  // 🧑 "I have no idea whether it just got stuck or it's finished": iOS kept stopping the pad every second (silent). Then a soft tick every 2 s says "still loading".
+  if (ambientStops >= 2 && Date.now() - waitingSinceMs >= WAITING_SOUND_AFTER_MS && Date.now() - lastWaitTickMs >= 2000) { lastWaitTickMs = Date.now(); player.earcon(EARCON_NOTES.tick, EARCON_NOTE_S); }
   if (Date.now() - waitingSinceMs >= WAITING_SOUND_AFTER_MS && !player.ambientOn()) { log('audio', `waiting sound on (${status} for ${Math.round((Date.now() - waitingSinceMs) / 1000)} s)`); player.ambient(true); }
 }, 1000);
 
@@ -569,6 +572,8 @@ function togglePlay() {
 let lastTransport = {status: 'idle'};
 function renderTransport({status, error}) {
   lastTransport = {status, error};
+  if (status === 'idle' && lastStatus === 'playing' && !vctl.userSpeaking() && !dictation.active()) { log('audio', 'queue finished: end sound'); player.earcon([587, 440], EARCON_NOTE_S); }   // 🧑 "no idea whether it just got stuck or it's finished"
+  lastStatus = status;
   $('play').dataset.state = status;
   try { navigator.mediaSession.playbackState = status === 'playing' || status === 'loading' ? 'playing' : status === 'paused' ? 'paused' : 'none'; } catch { /* unsupported */ }
   $('play').setAttribute('aria-label', status === 'playing' ? t('pause') : t('play'));
