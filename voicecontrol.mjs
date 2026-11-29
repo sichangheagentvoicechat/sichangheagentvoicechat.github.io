@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=e4761c8fa3';
-import {createKeywordSpotter} from './kws.mjs?v=e4761c8fa3';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=e4761c8fa3';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=e4761c8fa3';
-import {itemsOf} from './model.mjs?v=e4761c8fa3';
-import {$, toast} from './chrome.mjs?v=e4761c8fa3';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=1e53f39619';
+import {createKeywordSpotter} from './kws.mjs?v=1e53f39619';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=1e53f39619';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=1e53f39619';
+import {itemsOf} from './model.mjs?v=1e53f39619';
+import {$, toast} from './chrome.mjs?v=1e53f39619';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=e4761c8fa3';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=1e53f39619';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
@@ -248,7 +248,8 @@ export function createVoiceControl(ctx) {
     }
     const listening = !!vc || choiceOpen();
     // Domain words bias reply dictation only; never a prompt that names the control words: the model echoes it back on noise. Start-word clips also get keyword spotting on the server.
-    let r = await voice.stt(blob, vc && vc.mode !== 'command' && (meta.speechMs ?? 0) >= 1500 ? (getLang() === 'zh' ? DOMAIN_PROMPT_ZH : DOMAIN_PROMPT) : undefined, !listening, {patient: !!meta.final || (!meta.piece && !!vc)});
+    let r = await voice.stt(blob, getLang() === 'zh' ? (vc?.mode === 'command' || choiceOpen() ? ZH_COMMAND_PROMPT : DOMAIN_PROMPT_ZH) : vc && vc.mode !== 'command' && (meta.speechMs ?? 0) >= 1500 ? DOMAIN_PROMPT : undefined,   // 中文: always a Chinese prompt, so the auto-detecting model keeps Chinese instead of translating to English (🧑 "中间翻译成不同语言的问题")
+      !listening, {patient: !!meta.final || (!meta.piece && !!vc)});
     // 🧑 "if the front end. Detects something like the start words. But confidence is low. Then. We should request the backend to do it again. And confirm."
     const lowConfidence = r.ok && !listening && (r.noSpeechProb > START_MAX_NO_SPEECH || r.avgLogprob < START_MIN_LOGPROB);
     if (lowConfidence && Date.now() - lastHitAt < 3000) {

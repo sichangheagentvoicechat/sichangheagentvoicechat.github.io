@@ -1,7 +1,7 @@
 /** Manual dictation from the composer's microphone button: clips are transcribed into the draft; "send" goes at once (unfinished clips as audio). */
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=e4761c8fa3';
-import {t, getLang} from './i18n.mjs?v=e4761c8fa3';
-import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=e4761c8fa3';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=1e53f39619';
+import {t, getLang} from './i18n.mjs?v=1e53f39619';
+import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=1e53f39619';
 
 const joinText = (base, parts) => [base.trim(), ...parts].filter(Boolean).join(' ');
 
@@ -58,7 +58,7 @@ export function createDictation(ctx) {
     (async () => {
       let r;
       for (let attempt = 0; attempt < 12; attempt++) {
-        r = await voice.stt(part.blob, (part.speechMs ?? 9e9) >= 1500 ? (getLang() === 'zh' ? DOMAIN_PROMPT_ZH : DOMAIN_PROMPT) : undefined);   // domain words bias reply dictation only
+        r = await voice.stt(part.blob, getLang() === 'zh' ? DOMAIN_PROMPT_ZH : (part.speechMs ?? 9e9) >= 1500 ? DOMAIN_PROMPT : undefined);   // domain words bias reply dictation only
         if (r.ok) break;
         log('stt', `clip attempt ${attempt + 1} failed: ${r.error}`);
         for (let waited = 0; waited < 20000 && !ctx.isLive(); waited += 500) await new Promise(res => setTimeout(res, 500));
