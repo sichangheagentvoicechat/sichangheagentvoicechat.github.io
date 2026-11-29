@@ -1,7 +1,7 @@
 /** The stored Zulip account: login from a pasted zuliprc, discovery of channel and agent ids, muting the relay channel. */
-import {t} from './i18n.mjs?v=d28fd63873';
-import {createZulip} from './zulip.mjs?v=d28fd63873';
-import {$} from './chrome.mjs?v=d28fd63873';
+import {t} from './i18n.mjs?v=c5cf9c616b';
+import {createZulip} from './zulip.mjs?v=c5cf9c616b';
+import {$} from './chrome.mjs?v=c5cf9c616b';
 
 export const ACCOUNT_KEY = 'zulip-voice-account';
 
