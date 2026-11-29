@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=ce0d817f0c';
-import {createLatency} from './latency.mjs?v=ce0d817f0c';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=ce0d817f0c';
-import {createVoice} from './voice.mjs?v=ce0d817f0c';
-import {createPlayer} from './player.mjs?v=ce0d817f0c';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=ce0d817f0c';
-import {createModel, parsed, itemsOf} from './model.mjs?v=ce0d817f0c';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=ce0d817f0c';
-import {store} from './store.mjs?v=ce0d817f0c';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=ce0d817f0c';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=ce0d817f0c';
-import {createReads} from './reads.mjs?v=ce0d817f0c';
-import {createVoiceControl} from './voicecontrol.mjs?v=ce0d817f0c';
-import {createDictation} from './dictation.mjs?v=ce0d817f0c';
-import {rankTopics, similarText} from './grammar.mjs?v=ce0d817f0c';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=ce0d817f0c';
+import {createLog} from './log.mjs?v=b92eb1d220';
+import {createLatency} from './latency.mjs?v=b92eb1d220';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=b92eb1d220';
+import {createVoice} from './voice.mjs?v=b92eb1d220';
+import {createPlayer} from './player.mjs?v=b92eb1d220';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=b92eb1d220';
+import {createModel, parsed, itemsOf} from './model.mjs?v=b92eb1d220';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=b92eb1d220';
+import {store} from './store.mjs?v=b92eb1d220';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=b92eb1d220';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=b92eb1d220';
+import {createReads} from './reads.mjs?v=b92eb1d220';
+import {createVoiceControl} from './voicecontrol.mjs?v=b92eb1d220';
+import {createDictation} from './dictation.mjs?v=b92eb1d220';
+import {rankTopics, similarText} from './grammar.mjs?v=b92eb1d220';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=b92eb1d220';
 
-const BUILD = 'v2.0-ce0d817f0c';
+const BUILD = 'v2.0-b92eb1d220';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -335,9 +335,28 @@ function onEvent(event) {
   }
 }
 
+// ---- urgent messages ----
+// 🧑 "Just like the Neovim version, the web app should also produce some sort of notification while it is open when there is an urgent message ... a way to switch to that urgent message easily ... the same kind of pop up [as] the new version available pop up"
+let urgentTopic = null;
+function showUrgent(m) {
+  urgentTopic = m.subject;
+  const topic = m.subject.replace(/^urgent · /, ''), text = (parsed(m).body || parsed(m).title || m.content).replace(/\s+/g, ' ').slice(0, 120);
+  $('urgent-text').textContent = t('urgent.banner', {topic, text});
+  $('urgent').hidden = false;
+  log('app', `urgent message in ${m.subject}: pop-up shown`);
+  if (!vctl.sessionOpen() && !dictation.active()) player.earcon(EARCON_NOTES.limited, EARCON_NOTE_S);   // three high beeps
+  try { if (document.visibilityState === 'hidden' && globalThis.Notification?.permission === 'granted') new Notification(t('urgent.notify', {topic}), {body: text, tag: 'urgent-' + m.subject}); } catch { /* not supported */ }
+}
+const hideUrgent = () => { $('urgent').hidden = true; urgentTopic = null; };
+$('urgent').onclick = e => { if (e.target.closest('#urgent-close')) { hideUrgent(); return; } const to = urgentTopic; hideUrgent(); if (to) switchTopic(to, true); };
+// ask once, on the first tap, for system notifications (used only for urgent messages while the page is in the background)
+document.addEventListener('pointerdown', () => { try { if (globalThis.Notification?.permission === 'default') Notification.requestPermission(); } catch { /* not supported */ } }, {once: true});
+
 function onTaskMessage(m) {
   if (model.isMine(m) && !m.flags?.includes('read')) { m = {...m, flags: [...(m.flags ?? []), 'read']}; zulip.call('POST', 'messages/flags', {messages: [m.id], op: 'add', flag: 'read'}); }   // own messages are never unread
   if (!model.add(m)) return;
+  if (model.isAgent(m) && /^urgent · /.test(m.subject) && m.subject !== current) showUrgent(m);
+  else if (m.subject === urgentTopic && model.isMine(m)) hideUrgent();
   // 🧑 "the threads that I replied to still show unread messages": a reply (from here, Neovim or Zulip) means everything before it in that thread was read
   if (model.isMine(m)) { const before = model.unreadBefore(m.subject, m.id).filter(id => !queuedForPlay(id)); if (before.length) { log('read', `reply in ${m.subject}: ${before.length} earlier message(s) marked read`); markRead(before); renderUnread(); } }
   const stick = atBottom();
@@ -646,6 +665,7 @@ function switchBack() {
 
 let lastSwitchMs = 0;
 function switchTopic(topic, confirmed = false) {
+  if (topic === urgentTopic) hideUrgent();
   lastSwitchMs = Date.now();
   setFollow(true);
   lat.begin('switchfeed', 'switch-render');
@@ -1014,8 +1034,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=ce0d817f0c'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=ce0d817f0c'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=b92eb1d220'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=b92eb1d220'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
