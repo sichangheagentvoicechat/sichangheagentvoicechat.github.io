@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=1e53f39619';
-import {createLatency} from './latency.mjs?v=1e53f39619';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=1e53f39619';
-import {createVoice} from './voice.mjs?v=1e53f39619';
-import {createPlayer} from './player.mjs?v=1e53f39619';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=1e53f39619';
-import {createModel, parsed, itemsOf} from './model.mjs?v=1e53f39619';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=1e53f39619';
-import {store} from './store.mjs?v=1e53f39619';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=1e53f39619';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=1e53f39619';
-import {createReads} from './reads.mjs?v=1e53f39619';
-import {createVoiceControl} from './voicecontrol.mjs?v=1e53f39619';
-import {createDictation} from './dictation.mjs?v=1e53f39619';
-import {rankTopics, similarText} from './grammar.mjs?v=1e53f39619';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=1e53f39619';
+import {createLog} from './log.mjs?v=d28fd63873';
+import {createLatency} from './latency.mjs?v=d28fd63873';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=d28fd63873';
+import {createVoice} from './voice.mjs?v=d28fd63873';
+import {createPlayer} from './player.mjs?v=d28fd63873';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d28fd63873';
+import {createModel, parsed, itemsOf} from './model.mjs?v=d28fd63873';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=d28fd63873';
+import {store} from './store.mjs?v=d28fd63873';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=d28fd63873';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=d28fd63873';
+import {createReads} from './reads.mjs?v=d28fd63873';
+import {createVoiceControl} from './voicecontrol.mjs?v=d28fd63873';
+import {createDictation} from './dictation.mjs?v=d28fd63873';
+import {rankTopics, similarText} from './grammar.mjs?v=d28fd63873';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=d28fd63873';
 
-const BUILD = 'v2.0-1e53f39619';
+const BUILD = 'v2.0-d28fd63873';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -31,7 +31,7 @@ addEventListener('unhandledrejection', e => log('err', `unhandled: ${e.reason?.m
 let cfg = store.get(ACCOUNT_KEY, null) ?? await login(store, log);
 if (new URL(cfg.site).protocol !== 'https:') throw Error('Zulip must use HTTPS');
 const zulip = createZulip(cfg, log);
-const core = await loadCore();   // the Rust core (WASM): connection and outbox decisions
+const core = await loadCore();   // the Rust core (WASM): connection, outbox and playback decisions
 $('app').hidden = false;
 cfg = await completeAccount(cfg, zulip, store);
 
@@ -77,7 +77,7 @@ if (cache) {   // an older build cached channel-topic messages twice (also witho
   }
   for (const list of Object.values(cache.msgs ?? {})) for (const m of list) if (m.t0 !== undefined) keyInfo.set(m.subject, {streamId: m.stream_id, topic: m.t0}); model.restore(cache); current ??= cache.current; }
 
-const player = createPlayer({
+const player = createPlayer({core,
   log, voice, mayPlay: () => !vctl.userSpeaking() && !dictation.active(), budgetTight: () => !!zulip.rateLimitedForMs() || zulip.lowBudget() || zulip.callsLastMinute() > 30,
   onItemStart(item) { userHold = false; log('audio', `start ${item.key}`); lat.finish('play:' + item.msgId, 'ready+playing'); if (burst?.pending) return; store.set('voice2-pos', {topic: current, msgId: item.msgId, idx: item.idx}); store.set('voice2-last', {topic: current, msgId: item.msgId, idx: item.idx}); if (after(item, watermark())) store.set(wmKey(current), {msgId: item.msgId, idx: item.idx}); pausedItem = {topic: current, msgId: item.msgId, idx: item.idx}; const before = model.unreadAgentMessages(current).filter(m => m.id < item.msgId).map(m => m.id); if (before.length) markRead(before); nowMsgId = item.msgId; nowIdx = item.idx; highlight(); if (follow) scrollToNow(); updateJump(); setMediaSession(item); },
   onItemEnd(item) {
@@ -993,8 +993,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=1e53f39619'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=1e53f39619'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=d28fd63873'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=d28fd63873'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
