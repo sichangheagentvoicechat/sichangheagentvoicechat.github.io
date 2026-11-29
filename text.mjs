@@ -1,5 +1,5 @@
 /** Pure text logic shared by the browser client and `relay-worker.mjs` (so both chunk a message identically). */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=d8f140808d';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=4ffe9425cb';
 
 const MAX_CHUNK_CHARS = 240;
 const MAX_TTS_CHARS = 1800;
@@ -260,8 +260,10 @@ export function assembleReply(texts, {cancelWord = 'tornado', commandWord = 'pot
   const last = (parts.at(-1) ?? '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (/^(cancel|cancel that|never mind|scratch that|forget it)$/.test(last) || /(^| )(cancel that|never mind)$/.test(last)) return {text: '', discard: true, why: 'cancel as the last utterance'};
   const text = parts.join(' ').trim();
-  if (!text || tokens(text).every(w => COMMAND_VOCAB.has(flat(w)))) return {text: '', discard: false, why: 'only control words'};
-  return {text, discard: false};
+  // 🧑 got a voice message that was only "。": punctuation left after the Chinese control words were removed is not a reply
+  const content = tokens(text).filter(w => /[\p{L}\p{N}]/u.test(w));
+  if (!content.length || content.every(w => COMMAND_VOCAB.has(flat(w)))) return {text: '', discard: false, why: 'only control words'};
+  return {text: text.replace(/^[\s\p{P}]+/u, ''), discard: false};   // punctuation left in front by a removed start word ("。It's not…")
 }
 
 
@@ -288,10 +290,11 @@ export function replaceZhWord(text, word, token) {
   const chars = [...text], out = [];
   for (let i = 0; i < chars.length;) {
     // match want[] against the next Han characters, skipping spaces and punctuation between them
-    let j = i, n = 0;
+    let j = i, n = 0, misses = 0;
+    const maxMisses = want.length >= 4 ? 1 : 0;   // 🧑 said 发射完毕, heard 发车完毕: one syllable off in a four-syllable word still counts (first syllable must match)
     if (hasHan(chars[i])) {
       while (j < chars.length && n < want.length) {
-        if (hasHan(chars[j])) { if (!(ZH_ALL.get(chars[j]) ?? new Set([chars[j]])).has(want[n])) break; n++; j++; }
+        if (hasHan(chars[j])) { if (!(ZH_ALL.get(chars[j]) ?? new Set([chars[j]])).has(want[n])) { if (n === 0 || ++misses > maxMisses) break; } n++; j++; }
         else if (/[\s，,、。.！!？?]/.test(chars[j]) && n > 0) j++;
         else break;
       }

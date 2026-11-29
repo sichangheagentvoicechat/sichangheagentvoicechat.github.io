@@ -3,9 +3,9 @@
  * Every await goes through `w(label, promise, ms)`, so a hang is reported with what it was waiting for.
  * A 100 ms timer measures main-thread stalls; they are listed in the report.
  */
-import {createZulip, createEvents} from './zulip.mjs?v=d8f140808d';
-import {createVoice} from './voice.mjs?v=d8f140808d';
-import {createRecorder} from './recorder.mjs?v=d8f140808d';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=4ffe9425cb';
+import {createVoice} from './voice.mjs?v=4ffe9425cb';
+import {createRecorder} from './recorder.mjs?v=4ffe9425cb';
 
 const cfg = JSON.parse(localStorage.getItem('zulip-voice-account') || 'null');
 const out = [];
@@ -21,9 +21,10 @@ setInterval(() => { const now = performance.now(), lag = now - lastTick - 100; l
 
 const zulip = cfg?.relayStreamId ? createZulip(cfg, log) : null;
 const voice = zulip && createVoice({zulip, cfg, log});
+const core = zulip && await loadCore();
 let events = null, evState = [];
 const ensureEvents = () => events ??= (() => {
-  const e = createEvents({zulip, log, eventTypes: ['message'], onInit() {}, onEvent: ev => { if (ev.type === 'message') voice.onMessage(ev.message); }, onState: i => { if (evState.at(-1) !== i.state) evState.push(i.state); }});
+  const e = createEvents({core, zulip, log, eventTypes: ['message'], onInit() {}, onEvent: ev => { if (ev.type === 'message') voice.onMessage(ev.message); }, onState: i => { if (evState.at(-1) !== i.state) evState.push(i.state); }});
   e.start();
   return e;
 })();

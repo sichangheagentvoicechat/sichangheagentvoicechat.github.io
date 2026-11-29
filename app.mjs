@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=d8f140808d';
-import {createLatency} from './latency.mjs?v=d8f140808d';
-import {createZulip, createEvents} from './zulip.mjs?v=d8f140808d';
-import {createVoice} from './voice.mjs?v=d8f140808d';
-import {createPlayer} from './player.mjs?v=d8f140808d';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d8f140808d';
-import {createModel, parsed, itemsOf} from './model.mjs?v=d8f140808d';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=d8f140808d';
-import {store} from './store.mjs?v=d8f140808d';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=d8f140808d';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=d8f140808d';
-import {createReads} from './reads.mjs?v=d8f140808d';
-import {createVoiceControl} from './voicecontrol.mjs?v=d8f140808d';
-import {createDictation} from './dictation.mjs?v=d8f140808d';
-import {rankTopics, similarText} from './grammar.mjs?v=d8f140808d';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=d8f140808d';
+import {createLog} from './log.mjs?v=4ffe9425cb';
+import {createLatency} from './latency.mjs?v=4ffe9425cb';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=4ffe9425cb';
+import {createVoice} from './voice.mjs?v=4ffe9425cb';
+import {createPlayer} from './player.mjs?v=4ffe9425cb';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=4ffe9425cb';
+import {createModel, parsed, itemsOf} from './model.mjs?v=4ffe9425cb';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=4ffe9425cb';
+import {store} from './store.mjs?v=4ffe9425cb';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=4ffe9425cb';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=4ffe9425cb';
+import {createReads} from './reads.mjs?v=4ffe9425cb';
+import {createVoiceControl} from './voicecontrol.mjs?v=4ffe9425cb';
+import {createDictation} from './dictation.mjs?v=4ffe9425cb';
+import {rankTopics, similarText} from './grammar.mjs?v=4ffe9425cb';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=4ffe9425cb';
 
-const BUILD = 'v2.0-d8f140808d';
+const BUILD = 'v2.0-4ffe9425cb';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -1040,7 +1040,7 @@ async function checkVoice() {
 
 function persist() { vctl.prebuildCommands(); clearTimeout(persist.t); persist.t = setTimeout(() => store.set('voice2-cache', model.snapshot(current)), 800); }
 
-const events = createEvents({zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn});
+const events = createEvents({core: await loadCore(), zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn});
 
 // Blank-feed watchdog and uncaught errors ship the debug log to the server.
 let lastErrLogMs = 0;
