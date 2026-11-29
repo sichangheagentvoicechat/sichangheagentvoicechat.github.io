@@ -1,5 +1,5 @@
 /** Pure text logic shared by the browser client and `relay-worker.mjs` (so both chunk a message identically). */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=b92eb1d220';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=05ffd036a0';
 
 const MAX_CHUNK_CHARS = 240;
 const MAX_TTS_CHARS = 1800;

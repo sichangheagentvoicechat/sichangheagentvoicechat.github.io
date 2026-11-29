@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=b92eb1d220';
-import {createLatency} from './latency.mjs?v=b92eb1d220';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=b92eb1d220';
-import {createVoice} from './voice.mjs?v=b92eb1d220';
-import {createPlayer} from './player.mjs?v=b92eb1d220';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=b92eb1d220';
-import {createModel, parsed, itemsOf} from './model.mjs?v=b92eb1d220';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=b92eb1d220';
-import {store} from './store.mjs?v=b92eb1d220';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=b92eb1d220';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=b92eb1d220';
-import {createReads} from './reads.mjs?v=b92eb1d220';
-import {createVoiceControl} from './voicecontrol.mjs?v=b92eb1d220';
-import {createDictation} from './dictation.mjs?v=b92eb1d220';
-import {rankTopics, similarText} from './grammar.mjs?v=b92eb1d220';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=b92eb1d220';
+import {createLog} from './log.mjs?v=05ffd036a0';
+import {createLatency} from './latency.mjs?v=05ffd036a0';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=05ffd036a0';
+import {createVoice} from './voice.mjs?v=05ffd036a0';
+import {createPlayer} from './player.mjs?v=05ffd036a0';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=05ffd036a0';
+import {createModel, parsed, itemsOf} from './model.mjs?v=05ffd036a0';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=05ffd036a0';
+import {store} from './store.mjs?v=05ffd036a0';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=05ffd036a0';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=05ffd036a0';
+import {createReads} from './reads.mjs?v=05ffd036a0';
+import {createVoiceControl} from './voicecontrol.mjs?v=05ffd036a0';
+import {createDictation} from './dictation.mjs?v=05ffd036a0';
+import {rankTopics, similarText} from './grammar.mjs?v=05ffd036a0';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=05ffd036a0';
 
-const BUILD = 'v2.0-b92eb1d220';
+const BUILD = 'v2.0-05ffd036a0';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -344,7 +344,11 @@ function showUrgent(m) {
   $('urgent-text').textContent = t('urgent.banner', {topic, text});
   $('urgent').hidden = false;
   log('app', `urgent message in ${m.subject}: pop-up shown`);
-  if (!vctl.sessionOpen() && !dictation.active()) player.earcon(EARCON_NOTES.limited, EARCON_NOTE_S);   // three high beeps
+  if (!vctl.sessionOpen() && !dictation.active()) {
+    player.earcon(EARCON_NOTES.limited, EARCON_NOTE_S);   // three high beeps
+    // 🧑 "in voice control mode, there's no way to know there is a notification, and who that notification is from": say it (the reading pauses for it)
+    if (vctl.enabled()) setTimeout(() => { if (!vctl.sessionOpen() && !dictation.active()) { const was = player.position().status === 'playing'; if (was) player.pause(); player.say(t('urgent.say', {topic: topic.replace(/_/g, ' ')})).then(() => { if (was && !userHold) player.resume(); }); } }, 700);
+  }
   try { if (document.visibilityState === 'hidden' && globalThis.Notification?.permission === 'granted') new Notification(t('urgent.notify', {topic}), {body: text, tag: 'urgent-' + m.subject}); } catch { /* not supported */ }
 }
 const hideUrgent = () => { $('urgent').hidden = true; urgentTopic = null; };
@@ -1034,8 +1038,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=b92eb1d220'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=b92eb1d220'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=05ffd036a0'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=05ffd036a0'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
