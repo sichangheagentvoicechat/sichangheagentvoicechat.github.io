@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=cab0a9f3a9';
-import {createLatency} from './latency.mjs?v=cab0a9f3a9';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=cab0a9f3a9';
-import {createVoice} from './voice.mjs?v=cab0a9f3a9';
-import {createPlayer} from './player.mjs?v=cab0a9f3a9';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=cab0a9f3a9';
-import {createModel, parsed, itemsOf} from './model.mjs?v=cab0a9f3a9';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=cab0a9f3a9';
-import {store} from './store.mjs?v=cab0a9f3a9';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=cab0a9f3a9';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=cab0a9f3a9';
-import {createReads} from './reads.mjs?v=cab0a9f3a9';
-import {createVoiceControl} from './voicecontrol.mjs?v=cab0a9f3a9';
-import {createDictation} from './dictation.mjs?v=cab0a9f3a9';
-import {rankTopics, similarText} from './grammar.mjs?v=cab0a9f3a9';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=cab0a9f3a9';
+import {createLog} from './log.mjs?v=e4761c8fa3';
+import {createLatency} from './latency.mjs?v=e4761c8fa3';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=e4761c8fa3';
+import {createVoice} from './voice.mjs?v=e4761c8fa3';
+import {createPlayer} from './player.mjs?v=e4761c8fa3';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=e4761c8fa3';
+import {createModel, parsed, itemsOf} from './model.mjs?v=e4761c8fa3';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=e4761c8fa3';
+import {store} from './store.mjs?v=e4761c8fa3';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=e4761c8fa3';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=e4761c8fa3';
+import {createReads} from './reads.mjs?v=e4761c8fa3';
+import {createVoiceControl} from './voicecontrol.mjs?v=e4761c8fa3';
+import {createDictation} from './dictation.mjs?v=e4761c8fa3';
+import {rankTopics, similarText} from './grammar.mjs?v=e4761c8fa3';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=e4761c8fa3';
 
-const BUILD = 'v2.0-cab0a9f3a9';
+const BUILD = 'v2.0-e4761c8fa3';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -658,6 +658,7 @@ async function loadTopicUntilLoaded(topic) {
     if (r.ok) {
       for (const m of r.data.messages) model.add(ing(m));   // channel topics are keyed "channel · topic": adding the raw message made a second, unkeyed row
       model.markLoaded(topic);
+      { const mine = model.messages(topic).filter(x => model.isMine(x) && !x.local).at(-1); const before = mine ? model.unreadBefore(topic, mine.id) : []; if (before.length) { log('read', `${topic}: ${before.length} message(s) before your last reply marked read`); markRead(before); } }   // threads replied to before the reply rule existed
       if (current !== topic) return;
       hasEarlier = !r.data.found_oldest && r.data.messages.length >= 40;
       const shown = els.size; loading = null; renderUnread();
@@ -992,8 +993,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=cab0a9f3a9'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=cab0a9f3a9'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=e4761c8fa3'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=e4761c8fa3'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
