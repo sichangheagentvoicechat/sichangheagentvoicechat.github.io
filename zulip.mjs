@@ -1,8 +1,8 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=c840c003cc';
-import {createGate} from './gate.mjs?v=c840c003cc';
-import {createRateCap} from './ratecap.mjs?v=c840c003cc';
+import {t} from './i18n.mjs?v=d8f140808d';
+import {createGate} from './gate.mjs?v=d8f140808d';
+import {createRateCap} from './ratecap.mjs?v=d8f140808d';
 export const PAGE_CALLS_PER_MIN = 100;   // 🧑 "never hit rate limit whatsoever": the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
