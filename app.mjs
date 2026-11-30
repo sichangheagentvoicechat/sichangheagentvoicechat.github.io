@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=776581357c';
-import {createLatency} from './latency.mjs?v=776581357c';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=776581357c';
-import {createVoice} from './voice.mjs?v=776581357c';
-import {createPlayer} from './player.mjs?v=776581357c';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=776581357c';
-import {createModel, parsed, itemsOf} from './model.mjs?v=776581357c';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=776581357c';
-import {store} from './store.mjs?v=776581357c';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=776581357c';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=776581357c';
-import {createReads} from './reads.mjs?v=776581357c';
-import {createVoiceControl} from './voicecontrol.mjs?v=776581357c';
-import {createDictation} from './dictation.mjs?v=776581357c';
-import {rankTopics, similarText} from './grammar.mjs?v=776581357c';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=776581357c';
+import {createLog} from './log.mjs?v=a7508f88f7';
+import {createLatency} from './latency.mjs?v=a7508f88f7';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=a7508f88f7';
+import {createVoice} from './voice.mjs?v=a7508f88f7';
+import {createPlayer} from './player.mjs?v=a7508f88f7';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=a7508f88f7';
+import {createModel, parsed, itemsOf} from './model.mjs?v=a7508f88f7';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=a7508f88f7';
+import {store} from './store.mjs?v=a7508f88f7';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=a7508f88f7';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=a7508f88f7';
+import {createReads} from './reads.mjs?v=a7508f88f7';
+import {createVoiceControl} from './voicecontrol.mjs?v=a7508f88f7';
+import {createDictation} from './dictation.mjs?v=a7508f88f7';
+import {rankTopics, similarText} from './grammar.mjs?v=a7508f88f7';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=a7508f88f7';
 
-const BUILD = 'v2.0-776581357c';
+const BUILD = 'v2.0-a7508f88f7';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -1057,8 +1057,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=776581357c'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=776581357c'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=a7508f88f7'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=a7508f88f7'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1226,6 +1226,9 @@ async function checkForUpdate() {
 }
 /** 🧑 phone kept running an old build after fixes shipped: reload by itself once nothing is going on (no playback, no input session, empty draft); the outbox is in localStorage, so nothing is lost. */
 function reloadWhenIdle() {
+  // 🧑 "when the browser page reloads, the pad loses its ability to get voice ... the user has to click something. And in voice control, the user does not click":
+  // with voice control on, the page never reloads itself; the update waits for a tap on the banner (that tap re-grants the microphone) or for voice control off
+  if (vctl.enabled()) { log('app', 'update waiting: voice control is on (a reload would need a tap to get the microphone back)'); return; }
   const st = player.position().status;
   const idle = !['playing', 'loading'].includes(st) && !vctl.userSpeaking() && !dictation.active() && !draftEl.value.trim();
   if (idle || document.visibilityState === 'hidden') { log('app', `reloading for the update (player ${st}, page ${document.visibilityState})`); location.reload(); }
