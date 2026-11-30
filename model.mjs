@@ -1,5 +1,5 @@
 /** Conversation state (pure data, no DOM, no network): messages per topic, unread, play queues. */
-import {parseAgentMessage, messageChunks} from './text.mjs?v=8eee774c48';
+import {parseAgentMessage, messageChunks} from './text.mjs?v=a8c4eb8685';
 
 const parsedCache = new WeakMap();
 
@@ -38,6 +38,9 @@ export function createModel({botId, humanId}) {
       if (!map) { map = new Map(); byTopic.set(message.subject, map); }
       if (map.has(message.id)) { const old = map.get(message.id); if (message.flags && !authoritativeSkip) old.flags = [...message.flags]; return false; }   // the server's flags win over a cached copy
       map.set(message.id, message);
+      // 🧑 "switch next does not go to the urgent agents": a new unread agent message in a thread whose history is not loaded did not count as unread,
+      // so that thread did not sort into the unread groups (log 2026-11-30 21:03: urgent · memo_kh skipped for pb_support)
+      if (isAgent(message) && !message.flags?.includes('read') && !loaded.has(message.subject)) { if (!unreadIds.has(message.subject)) unreadIds.set(message.subject, new Set()); unreadIds.get(message.subject).add(message.id); }
       const t = topicInfo(message.subject);
       t.maxId = Math.max(t.maxId, message.id);
       return true;
