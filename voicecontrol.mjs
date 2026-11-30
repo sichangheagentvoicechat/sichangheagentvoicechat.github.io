@@ -3,17 +3,16 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=6d4ffac0af';
-import {createKeywordSpotter} from './kws.mjs?v=6d4ffac0af';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=6d4ffac0af';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=6d4ffac0af';
-import {itemsOf} from './model.mjs?v=6d4ffac0af';
-import {$, toast} from './chrome.mjs?v=6d4ffac0af';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=1cb43acf19';
+import {createKeywordSpotter} from './kws.mjs?v=1cb43acf19';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=1cb43acf19';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=1cb43acf19';
+import {itemsOf} from './model.mjs?v=1cb43acf19';
+import {$, toast} from './chrome.mjs?v=1cb43acf19';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=6d4ffac0af';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=1cb43acf19';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
-const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
 const FOLLOW_UP_GRACE_MS = 6000;
 const EMPTY_SESSION_MS = 8000;
 const COMMAND_SILENCE_MS = 8000;
@@ -147,13 +146,9 @@ export function createVoiceControl(ctx) {
     } else if (word === 'TOMATO' && vc?.mode === 'command') {
       leaveCommandMode('end word on device');
     } else if (word === 'TOMATO' && vc && normalize(resumePhrase()) === 'tomato') {
-      // 🧑 "I was talking, and then your response came": the spotter can hit mid-sentence. A real end word is followed by quiet; if speech goes on, the server transcript decides.
-      const session = vc;
-      setTimeout(() => {
-        if (vc !== session || session.ending) return;
-        if (recorder.quietMs() < END_WORD_QUIET_MS) { log('vc', 'end word on device ignored: speech continues, the transcript decides'); return; }
-        sendVoiceReplyNow('end word on device');
-      }, END_WORD_CHECK_MS);
+      // 🧑 "Why does the app wait? For silence ... for the end word to be unique, so that cut immediately when the end word is detected. On the client side. ... it should be instant."
+      // The end word is rare: a hit cuts the recording and sends at once; the last clip's text is filled in by the server.
+      sendVoiceReplyNow('end word on device');
     }
   }
   function onCommandHit(tag) {
