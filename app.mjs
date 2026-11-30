@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=5a11375464';
-import {createLatency} from './latency.mjs?v=5a11375464';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=5a11375464';
-import {createVoice} from './voice.mjs?v=5a11375464';
-import {createPlayer} from './player.mjs?v=5a11375464';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=5a11375464';
-import {createModel, parsed, itemsOf} from './model.mjs?v=5a11375464';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=5a11375464';
-import {store} from './store.mjs?v=5a11375464';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=5a11375464';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=5a11375464';
-import {createReads} from './reads.mjs?v=5a11375464';
-import {createVoiceControl} from './voicecontrol.mjs?v=5a11375464';
-import {createDictation} from './dictation.mjs?v=5a11375464';
-import {rankTopics, similarText} from './grammar.mjs?v=5a11375464';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=5a11375464';
+import {createLog} from './log.mjs?v=e7bedde121';
+import {createLatency} from './latency.mjs?v=e7bedde121';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=e7bedde121';
+import {createVoice} from './voice.mjs?v=e7bedde121';
+import {createPlayer} from './player.mjs?v=e7bedde121';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=e7bedde121';
+import {createModel, parsed, itemsOf} from './model.mjs?v=e7bedde121';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=e7bedde121';
+import {store} from './store.mjs?v=e7bedde121';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=e7bedde121';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=e7bedde121';
+import {createReads} from './reads.mjs?v=e7bedde121';
+import {createVoiceControl} from './voicecontrol.mjs?v=e7bedde121';
+import {createDictation} from './dictation.mjs?v=e7bedde121';
+import {rankTopics, similarText} from './grammar.mjs?v=e7bedde121';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=e7bedde121';
 
-const BUILD = 'v2.0-5a11375464';
+const BUILD = 'v2.0-e7bedde121';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -653,14 +653,11 @@ function renderPrevButton() {
 }
 /** Next thread with unread messages, in the picker's order (after the current one, wrapping round). */
 function switchNextUnread() {
-  const order = rank('').map(x => x.t), at = order.findIndex(t => t.name === current);
-  // 🧑 "the switch next command ... doesn't switch to the next urgent unread message": the most important unread thread first (urgent, then other unread, in list priority), not the one after the current
-  const next = model.topics().find(t => t.name !== current && t.unread > 0);
-  if (!next) {   // nothing unread anywhere: still move on, to the next agent in the list order, and say so
-    const plain = [...order.slice(at + 1), ...order.slice(0, Math.max(0, at))].find(t => t.name !== current);
-    if (!plain) { toast(t('toast.noOther')); return false; }
-    toast(t('toast.noUnreadElsewhere')); switchTopic(plain.name); return true;
-  }
+  // 🧑 "It should switch to the top of the list ... not the one after the agent on the list ... the next highest priority thing": the first thread of the
+  // list as shown (urgent unread, other unread, then by priority) that is not the current one
+  const next = rank('').map(x => x.t).find(t => t.name !== current);
+  if (!next) { toast(t('toast.noOther')); return false; }
+  if (!(next.unread > 0)) toast(t('toast.noUnreadElsewhere'));
   switchTopic(next.name);
   return true;
 }
@@ -1043,8 +1040,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=5a11375464'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=5a11375464'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=e7bedde121'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=e7bedde121'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
