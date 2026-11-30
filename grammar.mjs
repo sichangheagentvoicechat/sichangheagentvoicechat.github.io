@@ -1,5 +1,5 @@
 /** Pure voice-command grammar: word matching, agent-name ranking, navigation phrases, start/end/cancel words. No DOM, no state. */
-import {soundsLikeWord, stripTrailingControl, leadingControlCount} from './text.mjs?v=732b296b73';
+import {soundsLikeWord, stripTrailingControl, leadingControlCount} from './text.mjs?v=5a11375464';
 
 export const RESUME_DEFAULT = 'tomato';   // the human's pick from the end-word study: 99% on-device detection, 0 false accepts in 4.9 h of speech
 export const START_DEFAULT = 'attention';   // chosen from the trigger-word study: long, no clipped final consonant, 98-100% detection, 0 false accepts
@@ -37,7 +37,12 @@ export function rankTopics(topics, query) {
     const name = normalize(t.name.replace(/[_-]/g, ' ')), flat = name.replace(/ /g, ''), ts = tokenScore(query, t.name);
     const score = ts >= 0.85 ? ts : flat === qFlat ? 1 : flat.includes(qFlat) ? 0.9 : q.split(' ').every(w => name.includes(w)) ? 0.8 : 1 - editDistance(flat.slice(0, qFlat.length + 2), qFlat) / Math.max(qFlat.length, 1);
     return {t, score};
-  }).filter(x => x.score >= 0.4).sort((a, b) => b.score - a.score || b.t.maxId - a.t.maxId);
+  }).filter(x => x.score >= 0.4).sort((a, b) => b.score - a.score || b.t.maxId - a.t.maxId).filter((x, _, all) => {
+    // 🧑 "If I say switch to paper writeup, it shouldn't give me the option of urgent paper writeup, because otherwise I would just say urgent paper":
+    // an urgent-channel thread is a candidate only when "urgent" was said, or when nothing else matches
+    if (!/^urgent · /.test(x.t.name) || /\burgent\b|紧急/.test(query)) return true;
+    return !all.some(y => !/^urgent · /.test(y.t.name));
+  });
 }
 /** Is the top match clearly better than the next? */
 export const clearWinner = ranked => ranked.length > 0 && ranked[0].score >= SWITCH_MIN_SCORE && (ranked.length === 1 || ranked[0].score - ranked[1].score >= 0.15);
