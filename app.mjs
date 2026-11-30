@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=711aede6ab';
-import {createLatency} from './latency.mjs?v=711aede6ab';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=711aede6ab';
-import {createVoice} from './voice.mjs?v=711aede6ab';
-import {createPlayer} from './player.mjs?v=711aede6ab';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=711aede6ab';
-import {createModel, parsed, itemsOf} from './model.mjs?v=711aede6ab';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=711aede6ab';
-import {store} from './store.mjs?v=711aede6ab';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=711aede6ab';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=711aede6ab';
-import {createReads} from './reads.mjs?v=711aede6ab';
-import {createVoiceControl} from './voicecontrol.mjs?v=711aede6ab';
-import {createDictation} from './dictation.mjs?v=711aede6ab';
-import {rankTopics, similarText} from './grammar.mjs?v=711aede6ab';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=711aede6ab';
+import {createLog} from './log.mjs?v=0f2f08187e';
+import {createLatency} from './latency.mjs?v=0f2f08187e';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=0f2f08187e';
+import {createVoice} from './voice.mjs?v=0f2f08187e';
+import {createPlayer} from './player.mjs?v=0f2f08187e';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=0f2f08187e';
+import {createModel, parsed, itemsOf} from './model.mjs?v=0f2f08187e';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=0f2f08187e';
+import {store} from './store.mjs?v=0f2f08187e';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=0f2f08187e';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=0f2f08187e';
+import {createReads} from './reads.mjs?v=0f2f08187e';
+import {createVoiceControl} from './voicecontrol.mjs?v=0f2f08187e';
+import {createDictation} from './dictation.mjs?v=0f2f08187e';
+import {rankTopics, similarText} from './grammar.mjs?v=0f2f08187e';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=0f2f08187e';
 
-const BUILD = 'v2.0-711aede6ab';
+const BUILD = 'v2.0-0f2f08187e';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -587,7 +587,9 @@ let ambientStops = 0, lastWaitTickMs = 0, lastStatus = 'idle';
 setInterval(() => {
   const {status} = player.position(), wanted = status === 'loading' || status === 'error' || status === 'blocked' || (status === 'paused' && !userHold && !zulip.isOnline());
   const waiting = wanted && !vctl.sessionOpen() && !dictation.active();
-  if (vctl.sessionOpen()) tapForce = false;   // the override lasts until the next input session   // not silenced by background speech: only an open input session or dictation mutes it
+  if (vctl.sessionOpen()) tapForce = false;   // the override lasts until the next input session
+  // 🧑 "it randomly stopped again": a new message held at its start because of background speech stayed paused for a minute; it starts once that speech is over
+  if (status === 'paused' && !userHold && autoplay && !vctl.sessionOpen() && !dictation.active() && !vctl.userSpeaking() && vctl.micQuietMs() >= PLAY_QUIET_MS) { log('audio', 'hold for speech over: continuing'); player.resume(); }   // not silenced by background speech: only an open input session or dictation mutes it
   if (!waiting) { waitingSinceMs = 0; ambientStops = 0; if (player.ambientOn()) { log('audio', 'waiting sound off'); player.ambient(false); } return; }
   waitingSinceMs ||= Date.now();
   if (player.ambientKeep()) { ambientStops++; log('audio', 'waiting sound had stopped by itself: restarted'); }
@@ -603,11 +605,12 @@ function togglePlay() {
   if (status !== 'playing') { tapForce = true; userHold = false; flash('▶'); if (!zulip.isOnline()) toast(t('toast.waitConn')); }
   else { tapForce = false; }
   if (status === 'loading') {   // idempotent: a quick second tap never restarts or queues; a later tap cancels
+    if (!zulip.isOnline()) { flash('⏳'); toast(t('toast.waitConn')); return; }   // waiting for the connection: a tap says so and keeps waiting; playback resumes on reconnect
     if (Date.now() - lastPlayTapMs < 1500) { toast(navigator.onLine ? t('toast.loadingAudio') : t('toast.waitConn')); lastPlayTapMs = Date.now(); return; }
-    tapForce = false; player.pause(); flash('❚❚'); return;
+    tapForce = false; userHold = true; player.pause(); flash('❚❚'); return;
   }
   lastPlayTapMs = Date.now();
-  if (status === 'playing') player.pause();
+  if (status === 'playing') { userHold = true; player.pause(); }
   else if (status === 'paused') player.resume();
   else if (status === 'error' || status === 'blocked') { if (Date.now() - lastErrorTapMs < 1500) { toast(navigator.onLine ? t('toast.stillLoading') : t('toast.waitConn')); return; } lastErrorTapMs = Date.now(); player.retry(); }
   else {
@@ -636,7 +639,7 @@ function setMediaSession(item) {
   if (!('mediaSession' in navigator)) return;
   const m = item ? model.find(item.msgId) : null, title = m ? (parsed(m).title.replace(/^\[[^\]]*\]\s*/, '') || current) : current;
   navigator.mediaSession.metadata = new MediaMetadata({title: title ?? t('media.title'), artist: current ?? t('media.artist'), album: t('media.album')});
-  const handlers = {play: () => { player.unlock(); if (player.position().status === 'paused') resumeAfterPause(); else togglePlay(); }, pause: () => player.pause(), nexttrack: () => jump(1, false, true), previoustrack: () => jump(-1, false, true), seekforward: () => jump(1), seekbackward: () => jump(-1)};
+  const handlers = {play: () => { player.unlock(); if (player.position().status === 'paused') { userHold = false; resumeAfterPause(); } else togglePlay(); }, pause: () => { userHold = true; player.pause(); }, nexttrack: () => jump(1, false, true), previoustrack: () => jump(-1, false, true), seekforward: () => jump(1), seekbackward: () => jump(-1)};
   for (const [name, fn] of Object.entries(handlers)) { try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* unsupported action */ } }
 }
 
@@ -980,9 +983,9 @@ feed.addEventListener('click', event => {
   const node = event.target.closest('.msg.agent');
   const span = event.target.closest('.s');
   const other = span && node && !span.classList.contains('now');   // a different sentence still seeks
-  if ((status === 'playing' || status === 'loading') && !other) { player.unlock(); player.pause(); flash('❚❚'); return; }
+  if ((status === 'playing' || status === 'loading') && !other) { player.unlock(); userHold = true; player.pause(); flash('❚❚'); return; }
   if (span && node) { const m = model.messages(current).find(x => x.id === +node.dataset.id); clearTimeout(burst?.timer); burst = null; playFrom(m, +span.dataset.from); return; }
-  if (status === 'paused') { player.unlock(); resumeAfterPause(); flash('▶'); return; }
+  if (status === 'paused') { player.unlock(); userHold = false; resumeAfterPause(); flash('▶'); return; }
   if (node) { const m = model.messages(current).find(x => x.id === +node.dataset.id); playFrom(m, 0); }
 });
 // iOS only treats touchend/click as audio-unlocking gestures (not pointerdown); autoplay starts after the tap's own handlers ran.
@@ -1040,8 +1043,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=711aede6ab'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=711aede6ab'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=0f2f08187e'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=0f2f08187e'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

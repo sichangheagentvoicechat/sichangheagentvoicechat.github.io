@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=711aede6ab';
-import {createKeywordSpotter} from './kws.mjs?v=711aede6ab';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=711aede6ab';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=711aede6ab';
-import {itemsOf} from './model.mjs?v=711aede6ab';
-import {$, toast} from './chrome.mjs?v=711aede6ab';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=0f2f08187e';
+import {createKeywordSpotter} from './kws.mjs?v=0f2f08187e';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=0f2f08187e';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=0f2f08187e';
+import {itemsOf} from './model.mjs?v=0f2f08187e';
+import {$, toast} from './chrome.mjs?v=0f2f08187e';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=711aede6ab';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=0f2f08187e';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
@@ -66,7 +66,8 @@ export function createVoiceControl(ctx) {
   let voiceControl = store.get('voice2-vc', false), voiceListening = false;   // a saved "on" needs one tap after load before the microphone may open
   let vc = null;   // the open session: `{base, text, timer, emptyTimer, mode, parts, openedAt, sawCommand, ending, toldOffline}`
   let pendingChoice = null;   // a switch waiting for yes/no/number: `{names, until, confirm}`
-  let utterancePending = false, utteranceTimer = 0;   // set on speech detection, cleared when its clip is handled (or after 6 s if no clip comes)
+  let utterancePending = false, utteranceTimer = 0;
+  const serverChecks = [];   // times of server keyword checks in the last minute   // set on speech detection, cleared when its clip is handled (or after 6 s if no clip comes)
   let announcingUntil = 0, sayingUntil = 0;   // a switch announcement / our own prompt is playing until then
   let bargePaused = false, lastReplyEndMs = 0, lastVoiceReply = {key: '', ms: 0};
   const kwsHitMs = {};
@@ -240,7 +241,14 @@ export function createVoiceControl(ctx) {
     lat.stage('sw', 'clip-end');
     const graceReopen = !vc && !pendingChoice && !!emptyClosedAt && Date.now() - (meta.ms ?? 0) < emptyClosedAt + EMPTY_GRACE_MS;   // 🧑 2026-11-26 speech 0.7 s after an empty session timed out was dropped: it is uploaded, and counts as the reply
     if (graceReopen) log('vc', 'speech right after an empty session timed out: uploading it as the reply');
-    if (!vc && !pendingChoice && kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500 && !graceReopen) { log('vc', 'start-word clip with no local keyword: not uploaded'); standby(); return; }   // the on-device spotter hears start words; an upload per noise clip is the biggest source of Zulip calls
+    // 🧑 "it's very difficult to trigger command mode": while an agent message plays, the on-device spotter often misses the keyword under the playback (log 2026-11-30 00:03).
+    // A short clip then still goes to the server (at most 6 a minute), whose transcript ("Potato.", "Attention, ...") opens the mode.
+    const playing = ['playing', 'loading'].includes(player.position().status);
+    const keywordSized = (meta.speechMs ?? 0) >= 300 && (meta.speechMs ?? 0) <= 3000;
+    while (serverChecks.length && serverChecks[0] < Date.now() - 60000) serverChecks.shift();
+    const serverCheck = playing && keywordSized && serverChecks.length < 6;
+    if (serverCheck && !vc && !pendingChoice && kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500 && !graceReopen) { serverChecks.push(Date.now()); log('vc', 'start-word clip with no local keyword during playback: checking on the server'); }
+    else if (!vc && !pendingChoice && kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500 && !graceReopen) { log('vc', 'start-word clip with no local keyword: not uploaded'); standby(); return; }   // the on-device spotter hears start words; an upload per noise clip is the biggest source of Zulip calls
     if (!vc && !pendingChoice) {
       startWordUploads = startWordUploads.filter(t => Date.now() - t < 60000);
       if (startWordUploads.length >= UPLOADS_PER_MIN || zulip.rateLimitedForMs() > 0) { log('vc', `dropped a clip without uploading (${startWordUploads.length} uploads this minute${zulip.rateLimitedForMs() ? ', Zulip rate limit' : ''})`); recorder.setReplyMode(false); vcIdle(); return; }
