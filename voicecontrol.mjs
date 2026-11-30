@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=a49ec8e656';
-import {createKeywordSpotter} from './kws.mjs?v=a49ec8e656';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=a49ec8e656';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=a49ec8e656';
-import {itemsOf} from './model.mjs?v=a49ec8e656';
-import {$, toast} from './chrome.mjs?v=a49ec8e656';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=f8422ddd93';
+import {createKeywordSpotter} from './kws.mjs?v=f8422ddd93';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=f8422ddd93';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=f8422ddd93';
+import {itemsOf} from './model.mjs?v=f8422ddd93';
+import {$, toast} from './chrome.mjs?v=f8422ddd93';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=a49ec8e656';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=f8422ddd93';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
@@ -416,6 +416,8 @@ export function createVoiceControl(ctx) {
     else if (said.length) sayAndMute(said.join(tr('sep')));   // e.g. "paused"
     else for (const nav of navs) ctx.navigate(nav);
     if (navigated && vc && !left) { finishSession(); vcIdle(); left = true; }
+    // 🧑 "we are still having the command mode staying in the command mode while a command has already been registered; we should exit that mode after commands are issued"
+    if (done.length && vc && !left) { log('vc', 'command done: command mode closed'); finishSession(); vcIdle(); left = true; }
     if (vc && !left) armCommandTimer();
     return done;
   }
@@ -467,9 +469,10 @@ export function createVoiceControl(ctx) {
   let lastVoiceMs = 0, lastPulseMs = 0;
   setInterval(() => showModeBanner(), 500);   // hides it after MODE_BANNER_MS or when the session ends
   setInterval(() => {   // the mode beat: only in an open session, only while nobody (neither the human nor the app) is making sound
-    if (!vc || vc.ending || recorder.inUtterance() || Date.now() < sayingUntil || recorder.earconLeftMs() > 0) { if (recorder.inUtterance()) lastVoiceMs = Date.now(); return; }
+    // 🧑 "play the indicator sounds of the input and command regardless of whether the user is still speaking, so they know they are in the correct mode"
+    if (!vc || vc.ending || Date.now() < sayingUntil || recorder.earconLeftMs() > 0) return;
     if (['playing', 'loading'].includes(player.position().status) || lastLocalNav) return;
-    const quietSince = Math.max(lastVoiceMs, lastPulseMs, vc.openedAt ?? 0);
+    const quietSince = Math.max(lastPulseMs, vc.openedAt ?? 0);
     if (Date.now() - quietSince < MODE_PULSE_MS) return;
     lastPulseMs = Date.now(); recorder.beep(vc.mode === 'command' ? 'pulseCommand' : 'pulseInput'); showModeBanner(true);
   }, 500);
