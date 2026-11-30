@@ -1,5 +1,5 @@
 /** Conversation state (pure data, no DOM, no network): messages per topic, unread, play queues. */
-import {parseAgentMessage, messageChunks} from './text.mjs?v=f8422ddd93';
+import {parseAgentMessage, messageChunks} from './text.mjs?v=776581357c';
 
 const parsedCache = new WeakMap();
 
@@ -65,6 +65,7 @@ export function createModel({botId, humanId}) {
     },
     /** Topics whose full recent history is in memory count unread from it; the others keep the registration's count. */
     markLoaded(topic) { loaded.add(topic); },
+    isLoaded: topic => loaded.has(topic),
     /** Replaces topic metadata from the topics endpoint and the registration's unread list. */
     setTopics(list, unreadByTopic) {
       for (const {name, max_id} of list) { const t = topicInfo(name); t.maxId = Math.max(t.maxId, max_id); }
