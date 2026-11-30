@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d97c3963ea';
-import {createKeywordSpotter} from './kws.mjs?v=d97c3963ea';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=d97c3963ea';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=d97c3963ea';
-import {itemsOf} from './model.mjs?v=d97c3963ea';
-import {$, toast} from './chrome.mjs?v=d97c3963ea';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=88b7be0de9';
+import {createKeywordSpotter} from './kws.mjs?v=88b7be0de9';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=88b7be0de9';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=88b7be0de9';
+import {itemsOf} from './model.mjs?v=88b7be0de9';
+import {$, toast} from './chrome.mjs?v=88b7be0de9';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=d97c3963ea';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=88b7be0de9';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const FOLLOW_UP_GRACE_MS = 6000;
@@ -409,6 +409,11 @@ export function createVoiceControl(ctx) {
     // Only a real sentence is kept: at least 3 words, or 6 Chinese characters; anything shorter is noise or the command word misheard, and is dropped quietly.
     const sentence = t => t.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length >= 3 || (t.match(/[\u3400-\u9fff]/g) ?? []).length >= 6;
     const kept = sentence(kept0) ? kept0 : '';
+    // 🧑 "an utterance that matches no command but fuzzy-matches an agent name (like "to a terminal vis") switches to that agent": a bare name, or "to <name>", after the command word
+    if (!done.length && ignored.length && vc && !suspended) {
+      const spoken = ignored.join(' ').replace(/^((to|a|an|the|agent)\s+)+/, ''), ranked = spoken ? rank(spoken) : [];
+      if (clearWinner(ranked)) { log('vc', `bare agent name "${ignored.join(' ')}": switching to ${ranked[0].t.name}`); done.push('switch'); recorder.beep('tick'); finishSession(true); voiceSwitch(spoken); return done; }
+    }
     if (!done.length && ignored.length && vc && !kept && kept0 && !sentence(ignored.join(' '))) { log('vc', `command mode: "${kept0}" too short to be a reply or a command; ignored`); if (vc && !left) armCommandTimer(); return done; }
     if (!done.length && ignored.length && vc && kept) {   // 🧑 2026-11-26 "a sentence heard in command mode that isn't a command must not be thrown away": it joins the reply text; "tomato" or silence returns to input mode with it
       log('vc', `not a command: kept as reply text "${kept}"`); appendText(kept); showSessionText();
