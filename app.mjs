@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=0f2f08187e';
-import {createLatency} from './latency.mjs?v=0f2f08187e';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=0f2f08187e';
-import {createVoice} from './voice.mjs?v=0f2f08187e';
-import {createPlayer} from './player.mjs?v=0f2f08187e';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=0f2f08187e';
-import {createModel, parsed, itemsOf} from './model.mjs?v=0f2f08187e';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=0f2f08187e';
-import {store} from './store.mjs?v=0f2f08187e';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=0f2f08187e';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=0f2f08187e';
-import {createReads} from './reads.mjs?v=0f2f08187e';
-import {createVoiceControl} from './voicecontrol.mjs?v=0f2f08187e';
-import {createDictation} from './dictation.mjs?v=0f2f08187e';
-import {rankTopics, similarText} from './grammar.mjs?v=0f2f08187e';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=0f2f08187e';
+import {createLog} from './log.mjs?v=a276c19aec';
+import {createLatency} from './latency.mjs?v=a276c19aec';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=a276c19aec';
+import {createVoice} from './voice.mjs?v=a276c19aec';
+import {createPlayer} from './player.mjs?v=a276c19aec';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=a276c19aec';
+import {createModel, parsed, itemsOf} from './model.mjs?v=a276c19aec';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=a276c19aec';
+import {store} from './store.mjs?v=a276c19aec';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=a276c19aec';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=a276c19aec';
+import {createReads} from './reads.mjs?v=a276c19aec';
+import {createVoiceControl} from './voicecontrol.mjs?v=a276c19aec';
+import {createDictation} from './dictation.mjs?v=a276c19aec';
+import {rankTopics, similarText} from './grammar.mjs?v=a276c19aec';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=a276c19aec';
 
-const BUILD = 'v2.0-0f2f08187e';
+const BUILD = 'v2.0-a276c19aec';
 applyStatic();   // the interface language (saved setting, else the browser's) before anything is shown
 // the sign-in language switch works before anything else is loaded
 const syncLangBtns = () => { for (const b of document.querySelectorAll('.langbtn')) b.setAttribute('aria-pressed', String(b.dataset.setlang === getLang())); };
@@ -1043,8 +1043,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=0f2f08187e'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=0f2f08187e'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=a276c19aec'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=a276c19aec'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1079,7 +1079,7 @@ function renderConn(info) {
 function debugStatus() {
   const info = events.info();
   return [
-    `build ${BUILD}  ${new Date().toISOString()}`,
+    `build ${BUILD}  ${new Date().toISOString()}  interface ${getLang()}  keywords ${['start', 'command', 'end', 'cancel'].map(r => vctl.shownWord(r)).join('/')}`,
     `ua: ${navigator.userAgent}`,
     `page: ${document.visibilityState}, navigator.onLine=${navigator.onLine}`,
     `events: ${info.state} queue=${info.queueId} lastOk=${info.lastOkAgoMs ?? '-'}ms fails=${info.failures} poll=${info.pollAgeMs ?? '-'}ms`,
@@ -1108,7 +1108,8 @@ $('dbg-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(text); toast(t('toast.copied')); }
   catch { const range = document.createRange(); range.selectNodeContents($('debug-log')); getSelection().removeAllRanges(); getSelection().addRange(range); toast(t('toast.selectAll')); }
 };
-async function sendLog(label) { const r = await voice.sendLog(label, debugStatus() + '\n' + log.text()); log('app', `log sent (${label}): ${r.ok ? 'ok' : r.error}`); return r; }
+// the status block goes last: only the newest part of a long log is sent
+async function sendLog(label) { const r = await voice.sendLog(label, log.text() + '\n--- status ---\n' + debugStatus()); log('app', `log sent (${label}): ${r.ok ? 'ok' : r.error}`); return r; }
 $('dbg-send').onclick = async () => toast((await sendLog('manual')).ok ? t('toast.sent') : t('toast.sendFailed'));
 $('dbg-clear').onclick = () => { log.clear(); renderDebug(); };
 $('dbg-kick').onclick = () => events.kick('manual');

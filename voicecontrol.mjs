@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=0f2f08187e';
-import {createKeywordSpotter} from './kws.mjs?v=0f2f08187e';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=0f2f08187e';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=0f2f08187e';
-import {itemsOf} from './model.mjs?v=0f2f08187e';
-import {$, toast} from './chrome.mjs?v=0f2f08187e';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=a276c19aec';
+import {createKeywordSpotter} from './kws.mjs?v=a276c19aec';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=a276c19aec';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=a276c19aec';
+import {itemsOf} from './model.mjs?v=a276c19aec';
+import {$, toast} from './chrome.mjs?v=a276c19aec';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=0f2f08187e';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=a276c19aec';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
@@ -67,7 +67,8 @@ export function createVoiceControl(ctx) {
   let vc = null;   // the open session: `{base, text, timer, emptyTimer, mode, parts, openedAt, sawCommand, ending, toldOffline}`
   let pendingChoice = null;   // a switch waiting for yes/no/number: `{names, until, confirm}`
   let utterancePending = false, utteranceTimer = 0;
-  const serverChecks = [];   // times of server keyword checks in the last minute   // set on speech detection, cleared when its clip is handled (or after 6 s if no clip comes)
+  const serverChecks = [];
+  const EN_HINT = 'The speaker is talking in English.';   // names no control word, so noise cannot echo one back   // times of server keyword checks in the last minute   // set on speech detection, cleared when its clip is handled (or after 6 s if no clip comes)
   let announcingUntil = 0, sayingUntil = 0;   // a switch announcement / our own prompt is playing until then
   let bargePaused = false, lastReplyEndMs = 0, lastVoiceReply = {key: '', ms: 0};
   const kwsHitMs = {};
@@ -256,7 +257,7 @@ export function createVoiceControl(ctx) {
     }
     const listening = !!vc || choiceOpen();
     // Domain words bias reply dictation only; never a prompt that names the control words: the model echoes it back on noise. Start-word clips also get keyword spotting on the server.
-    let r = await voice.stt(blob, getLang() === 'zh' ? (vc?.mode === 'command' || choiceOpen() ? ZH_COMMAND_PROMPT : DOMAIN_PROMPT_ZH) : vc && vc.mode !== 'command' && (meta.speechMs ?? 0) >= 1500 ? DOMAIN_PROMPT : undefined,   // 中文: always a Chinese prompt, so the auto-detecting model keeps Chinese instead of translating to English (🧑 "中间翻译成不同语言的问题")
+    let r = await voice.stt(blob, getLang() === 'zh' ? (vc?.mode === 'command' || choiceOpen() ? ZH_COMMAND_PROMPT : DOMAIN_PROMPT_ZH) : vc && vc.mode !== 'command' && (meta.speechMs ?? 0) >= 1500 ? DOMAIN_PROMPT : EN_HINT,   // English interface: a plain English hint, or the auto-detecting model writes a short English word as Chinese ("potato" -> 葡萄, log 2026-11-29 23:00)   // 中文: always a Chinese prompt, so the auto-detecting model keeps Chinese instead of translating to English (🧑 "中间翻译成不同语言的问题")
       !listening, {patient: !!meta.final || (!meta.piece && !!vc)});
     // 🧑 "if the front end. Detects something like the start words. But confidence is low. Then. We should request the backend to do it again. And confirm."
     const lowConfidence = r.ok && !listening && (r.noSpeechProb > START_MAX_NO_SPEECH || r.avgLogprob < START_MIN_LOGPROB);
