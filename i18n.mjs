@@ -1,5 +1,5 @@
 /** Interface language: a small message catalog (en, zh), `t(key, params)`, and DOM helpers. The voice keywords and command grammar are English in both languages. */
-import {store} from './store.mjs?v=a49ec8e656';
+import {store} from './store.mjs?v=eb24d6a667';
 
 export const LANG_KEY = 'voice2-lang';
 const LANGS = ['en', 'zh'];
@@ -50,7 +50,7 @@ const en = {
   'media.title': 'Voice', 'media.artist': 'Agent', 'media.album': 'Zulip voice',
   // toasts and banners
   'toast.markedRead': 'Marked read', 'toast.tapListen': 'Tap to listen', 'toast.tapListenN': 'Tap to listen ({n} unread)', 'toast.end': 'End of messages',
-  'toast.noAgentMsgs': 'No agent messages here', 'toast.noEarlier': 'No earlier messages', 'toast.loadingAudio': 'Loading audio…', 'toast.waitConn': 'Waiting for the connection…', 'toast.heldInput': 'Not playing while you are giving input', 'urgent.banner': 'Urgent · {topic}: {text}', 'urgent.notify': 'Urgent: {topic}', 'urgent.say': 'Urgent message from {topic}. Say switch to {topic} to open it.',
+  'toast.noAgentMsgs': 'No agent messages here', 'toast.noEarlier': 'No earlier messages', 'toast.loadingAudio': 'Loading audio…', 'toast.waitConn': 'Waiting for the connection…', 'toast.heldInput': 'Not playing while you are giving input', 'toast.nothingNew': 'Nothing new to play here', 'urgent.banner': 'Urgent · {topic}: {text}', 'urgent.notify': 'Urgent: {topic}', 'urgent.say': 'Urgent message from {topic}. Say switch to {topic} to open it.',
   'toast.stillLoading': 'Still trying to load audio…', 'toast.nothingRead': 'Nothing to read',
   'banner.waitAudio': 'Waiting for audio ({error}). Retrying by itself…', 'banner.resume': 'Tap to resume audio',
   'toast.noOther': 'No other agent', 'toast.noUnreadElsewhere': 'No unread messages elsewhere: next agent in the list', 'toast.noPrev': 'No previous agent',
@@ -70,7 +70,7 @@ const en = {
   'mode.standby': 'standby', 'mode.input': 'input', 'mode.command': 'command', 'mode.commandTitle': 'Command mode', 'mode.inputTitle': 'Input mode',
   'mode.commandHint': 'Still listening. Say a command: next, back, pause, resume, switch to NAME. "{resume}" leaves, "{cancel}" cancels. Two equal low beats = still in command mode.',
   'mode.inputHint': 'Still listening. What you say becomes your reply. "{resume}" sends, "{cancel}" cancels. A low rising beat = still listening.',
-  'vc.off': 'off', 'vc.tap': 'tap', 'vc.listening': 'listening', 'vc.paused': 'paused', 'vc.hearing': 'hearing you', 'vc.sayReply': 'say your reply', 'vc.dictating': 'dictating reply', 'vc.sending': 'sending', 'vc.command': 'command mode',
+  'vc.off': 'off', 'vc.tap': 'tap', 'vc.listening': 'listening', 'vc.paused': 'paused', 'vc.suspended': 'paused: say the command word, then resume', 'vc.hearing': 'hearing you', 'vc.sayReply': 'say your reply', 'vc.dictating': 'dictating reply', 'vc.sending': 'sending', 'vc.command': 'command mode',
   'vc.on': 'Voice control on: say attention, then your reply, and finish with "tomato"', 'vc.offToast': 'Voice control off',
   'vc.noConnToast': 'No connection: command not heard. Only on-device commands work.',
   'vc.ignored': 'Ignored (no start word): {heard}',
@@ -129,7 +129,7 @@ const zh = {
   'ago.now': '刚刚', 'ago.m': '{n}分钟', 'ago.h': '{n}小时', 'ago.d': '{n}天',
   'media.title': '语音', 'media.artist': '智能体', 'media.album': 'Zulip 语音',
   'toast.markedRead': '已标为已读', 'toast.tapListen': '点按开始收听', 'toast.tapListenN': '点按开始收听（{n} 条未读）', 'toast.end': '消息已读完',
-  'toast.noAgentMsgs': '这里没有智能体的消息', 'toast.noEarlier': '没有更早的消息', 'toast.loadingAudio': '正在加载音频…', 'toast.waitConn': '正在等待连接…', 'toast.heldInput': '你正在输入，暂不播放', 'urgent.banner': '紧急 · {topic}：{text}', 'urgent.notify': '紧急：{topic}', 'urgent.say': '{topic} 发来紧急消息。说 切换到 {topic} 即可打开。',
+  'toast.noAgentMsgs': '这里没有智能体的消息', 'toast.noEarlier': '没有更早的消息', 'toast.loadingAudio': '正在加载音频…', 'toast.waitConn': '正在等待连接…', 'toast.heldInput': '你正在输入，暂不播放', 'toast.nothingNew': '这里没有新内容可播放', 'urgent.banner': '紧急 · {topic}：{text}', 'urgent.notify': '紧急：{topic}', 'urgent.say': '{topic} 发来紧急消息。说 切换到 {topic} 即可打开。',
   'toast.stillLoading': '仍在尝试加载音频…', 'toast.nothingRead': '没有可朗读的内容',
   'banner.waitAudio': '正在等待音频（{error}）。将自动重试…', 'banner.resume': '点按恢复音频',
   'toast.noOther': '没有其他智能体', 'toast.noUnreadElsewhere': '其他地方没有未读消息：切换到列表中的下一个智能体', 'toast.noPrev': '没有上一个智能体',
@@ -146,7 +146,7 @@ const zh = {
   'mode.standby': '待机', 'mode.input': '输入', 'mode.command': '命令', 'mode.commandTitle': '命令模式', 'mode.inputTitle': '输入模式',
   'mode.commandHint': '仍在聆听。请说命令：下一个、上一个、暂停、继续、切换到 名字。"{resume}" 退出，"{cancel}" 取消。两声相同的低音 = 仍在命令模式。',
   'mode.inputHint': '仍在聆听。你说的内容会成为回复。"{resume}" 发送，"{cancel}" 取消。一声低而上升的提示音 = 仍在聆听。',
-  'vc.off': '关闭', 'vc.tap': '点按', 'vc.listening': '聆听中', 'vc.paused': '已暂停', 'vc.hearing': '正在听你说', 'vc.sayReply': '请说出回复', 'vc.dictating': '正在听写回复', 'vc.sending': '发送中', 'vc.command': '命令模式',
+  'vc.off': '关闭', 'vc.tap': '点按', 'vc.listening': '聆听中', 'vc.paused': '已暂停', 'vc.suspended': '已暂停：说命令词，再说继续', 'vc.hearing': '正在听你说', 'vc.sayReply': '请说出回复', 'vc.dictating': '正在听写回复', 'vc.sending': '发送中', 'vc.command': '命令模式',
   'vc.on': '语音控制已开启：说 启动口令，然后说出回复，以 "发射完毕" 结束', 'vc.offToast': '语音控制已关闭',
   'vc.noConnToast': '没有网络：没有听到命令。只有设备端命令可用。',
   'vc.ignored': '已忽略（没有开始词）：{heard}',

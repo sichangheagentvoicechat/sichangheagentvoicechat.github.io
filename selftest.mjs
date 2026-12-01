@@ -3,9 +3,9 @@
  * Every await goes through `w(label, promise, ms)`, so a hang is reported with what it was waiting for.
  * A 100 ms timer measures main-thread stalls; they are listed in the report.
  */
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=a49ec8e656';
-import {createVoice} from './voice.mjs?v=a49ec8e656';
-import {createRecorder} from './recorder.mjs?v=a49ec8e656';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=eb24d6a667';
+import {createVoice} from './voice.mjs?v=eb24d6a667';
+import {createRecorder} from './recorder.mjs?v=eb24d6a667';
 
 const cfg = JSON.parse(localStorage.getItem('zulip-voice-account') || 'null');
 const out = [];
@@ -54,7 +54,7 @@ const steps = [
   {name: 'Microphone, recording and transcription (say a sentence)', async run() {
     const clips = [];
     // Runs first: iOS only starts the audio context inside the Start tap, so the recorder must start synchronously.
-    const rec = createRecorder({log, onClip: b => clips.push(b), onLevel() {}});
+    const rec = createRecorder({kept: {}, log, onClip: b => clips.push(b), onLevel() {}});
     const t0 = performance.now();
     const s = await w('microphone permission and start (allow the prompt)', rec.start(), 60000);
     if (!s.ok) throw Error(s.error);

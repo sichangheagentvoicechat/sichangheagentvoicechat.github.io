@@ -1,7 +1,7 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=a49ec8e656';
-import {createGate} from './gate.mjs?v=a49ec8e656';
+import {t} from './i18n.mjs?v=eb24d6a667';
+import {createGate} from './gate.mjs?v=eb24d6a667';
 export const PAGE_CALLS_PER_MIN = 100;   // 🧑 "never hit rate limit whatsoever": the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -75,7 +75,7 @@ export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(.
 }
 
 /** Loads the Rust core (`../core`, built to WASM by build.mjs); one instance per connection. */
-export async function loadCore(url = new URL('./voice_core.wasm?v=a49ec8e656', import.meta.url)) {
+export async function loadCore(url = new URL('./voice_core.wasm?v=eb24d6a667', import.meta.url)) {
   if (url.protocol === 'file:') {   // Node (unit tests): the cargo output that build.mjs makes
     const {readFile} = await import('node:fs/promises');
     return (await WebAssembly.instantiate(await readFile(new URL('../core/target/wasm32-unknown-unknown/release/voice_core.wasm', import.meta.url)))).instance.exports;
@@ -160,6 +160,8 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
 
   return {
     start() { if (!running) { running = true; feed(0); } },
+    /** Ends this connection (an app swap): no poll or timer continues, the in-flight poll is cut. The next version registers a fresh queue. */
+    stop() { running = false; clearTimeout(timer); abort?.abort(); },
     kick,
     info,
     queueId: () => core.conn_has_queue(h) ? queueId : null,
