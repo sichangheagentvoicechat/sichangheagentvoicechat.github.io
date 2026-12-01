@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=97c14ce554';
-import {createKeywordSpotter} from './kws.mjs?v=97c14ce554';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=97c14ce554';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=97c14ce554';
-import {itemsOf} from './model.mjs?v=97c14ce554';
-import {$, toast} from './chrome.mjs?v=97c14ce554';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=b95f4eddec';
+import {createKeywordSpotter} from './kws.mjs?v=b95f4eddec';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=b95f4eddec';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=b95f4eddec';
+import {itemsOf} from './model.mjs?v=b95f4eddec';
+import {$, toast} from './chrome.mjs?v=b95f4eddec';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=97c14ce554';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=b95f4eddec';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const FOLLOW_UP_GRACE_MS = 6000;
@@ -589,6 +589,7 @@ export function createVoiceControl(ctx) {
     clearTimeout(reply.timer); clearTimeout(reply.emptyTimer);
     // A piece whose newest audio has no transcript yet goes as audio (its older preview text is not trusted); finished text goes as text.
     let ready = joinText(reply.fixed, ...[...reply.pieces].sort((a, b) => a[0] - b[0]).filter(([, e]) => e.part.text !== null).map(([, e]) => e.text));
+    ready = afterStartWord(ready) ?? ready;   // 🧑 2026-11-30 the start word (also as 二天神) must never be sent
     if (why.includes('on device')) { const w = ready.trim().split(/\s+/); if (w.length && looksLikeClippedEndWord(w.at(-1))) { log('vc', `dropped the clipped end word "${w.at(-1)}"`); ready = w.slice(0, -1).join(' '); } }
     const items = [];
     if (reply.base.trim()) items.push({text: reply.base.trim()});
