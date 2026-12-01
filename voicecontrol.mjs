@@ -3,14 +3,14 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=909177ec71';
-import {createKeywordSpotter} from './kws.mjs?v=909177ec71';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=909177ec71';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=909177ec71';
-import {itemsOf} from './model.mjs?v=909177ec71';
-import {$, toast} from './chrome.mjs?v=909177ec71';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=54aa62ec85';
+import {createKeywordSpotter} from './kws.mjs?v=54aa62ec85';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=54aa62ec85';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=54aa62ec85';
+import {itemsOf} from './model.mjs?v=54aa62ec85';
+import {$, toast} from './chrome.mjs?v=54aa62ec85';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=909177ec71';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=54aa62ec85';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const FOLLOW_UP_GRACE_MS = 6000;
@@ -144,6 +144,10 @@ export function createVoiceControl(ctx) {
       openSession('', true);
       if (vc) vc.unconfirmed = true;   // the spotter can mistake the start word for this one: the transcript of the clip that opened it decides (handleCommandClip)
       enterCommandMode('');
+    } else if (word === 'POTATO' && commandWord() === 'potato' && vc && vc.mode !== 'command' && !vc.ending && !vc.verifying) {
+      // 🧑 2026-11-30 "It just ignores my command mode start word again and again": the on-device hit in input mode enters command mode; the words before it stay reply text.
+      // (A transcript-only "potato" inside dictation is still ignored: 🧑 earlier, Neovim "switches to command mode mid-input".)
+      vc.kwsCommand = Date.now(); enterCommandMode('');
     } else if (word === 'TOMATO' && vc?.mode === 'command') {
       leaveCommandMode('end word on device');
     } else if (word === 'TOMATO' && vc && normalize(resumePhrase()) === 'tomato') {
