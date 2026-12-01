@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=b95f4eddec';
-import {createLatency} from './latency.mjs?v=b95f4eddec';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=b95f4eddec';
-import {createVoice} from './voice.mjs?v=b95f4eddec';
-import {createPlayer} from './player.mjs?v=b95f4eddec';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=b95f4eddec';
-import {createModel, parsed, itemsOf} from './model.mjs?v=b95f4eddec';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=b95f4eddec';
-import {store} from './store.mjs?v=b95f4eddec';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=b95f4eddec';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=b95f4eddec';
-import {createReads} from './reads.mjs?v=b95f4eddec';
-import {createVoiceControl} from './voicecontrol.mjs?v=b95f4eddec';
-import {createDictation} from './dictation.mjs?v=b95f4eddec';
-import {rankTopics, similarText} from './grammar.mjs?v=b95f4eddec';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=b95f4eddec';
+import {createLog} from './log.mjs?v=a3f1655098';
+import {createLatency} from './latency.mjs?v=a3f1655098';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=a3f1655098';
+import {createVoice} from './voice.mjs?v=a3f1655098';
+import {createPlayer} from './player.mjs?v=a3f1655098';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=a3f1655098';
+import {createModel, parsed, itemsOf} from './model.mjs?v=a3f1655098';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=a3f1655098';
+import {store} from './store.mjs?v=a3f1655098';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=a3f1655098';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=a3f1655098';
+import {createReads} from './reads.mjs?v=a3f1655098';
+import {createVoiceControl} from './voicecontrol.mjs?v=a3f1655098';
+import {createDictation} from './dictation.mjs?v=a3f1655098';
+import {rankTopics, similarText} from './grammar.mjs?v=a3f1655098';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=a3f1655098';
 
-const BUILD = 'v2.0-b95f4eddec';
+const BUILD = 'v2.0-a3f1655098';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -1082,8 +1082,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=b95f4eddec'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=b95f4eddec'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=a3f1655098'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=a3f1655098'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1243,7 +1243,8 @@ document.addEventListener('pointerdown', e => { const b = e.target.closest?.('bu
 // ---- live update: when a newer build is published, swap to it inside this page once idle (no reload: a reload loses the microphone until a tap) ----
 let updateShown = false, latestBuild = '', failedBuild = '', swapping = false;
 /** Nothing is going on that a swap would cut: no playback, input session, unsent message or open dialog, and the event connection is live. */
-const idle = () => !['playing', 'loading'].includes(player.position().status) && !vctl.sessionOpen() && !vctl.userSpeaking() && !dictation.active()   // a draft does not block a swap: it is saved per topic and read back by the new version
+// 🧑 2026-11-30 "the live reload could pretty much happen anywhere ... the plane flying while swapping parts in": playback no longer blocks a swap (the new version resumes the chunk); only an open input session, speech or a send in flight does
+const idle = () => !vctl.sessionOpen() && !vctl.userSpeaking() && !dictation.active()   // a draft does not block a swap: it is saved per topic and read back by the new version
   && events.info().state === 'live' && (voice.pendingCount?.() ?? 0) === 0 && ![...locals.values()].flat().some(l => l.state === 'sending' || l.state === 'queued') && !document.querySelector('dialog[open]');
 async function checkForUpdate() {
   const mine = BUILD.replace(/^v2\.0-?/, '');
@@ -1290,12 +1291,14 @@ if (handoff) {
   ({pausedItem, userHold, follow, nowMsgId, nowIdx} = handoff);
   if (nowMsgId !== null) highlight();
   feed.scrollTop = handoff.scrollTop;
+  if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${pausedItem ? `; paused at ${pausedItem.msgId}:${pausedItem.idx}` : ''}`);
 }
 window.__voice = {model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current};
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
-  const handoff = {pausedItem, userHold, follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD};
+  const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !userHold;
+  const handoff = {pausedItem, userHold, follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD, wasPlaying};
   const step = (what, fn) => { try { fn(); } catch (error) { log('app', `stop ${what}: ${error.message}`); } };
   step('events', () => events.stop());   // the next version registers a fresh queue
   step('cache', () => { clearTimeout(persist.t); store.set('voice2-cache', model.snapshot(current)); });
