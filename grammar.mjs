@@ -1,5 +1,5 @@
 /** Pure voice-command grammar: word matching, agent-name ranking, navigation phrases, start/end/cancel words. No DOM, no state. */
-import {soundsLikeWord, stripTrailingControl, leadingControlCount} from './text.mjs?v=eb24d6a667';
+import {soundsLikeWord, stripTrailingControl, leadingControlCount} from './text.mjs?v=a49ec8e656';
 
 export const RESUME_DEFAULT = 'tomato';   // the human's pick from the end-word study: 99% on-device detection, 0 false accepts in 4.9 h of speech
 export const START_DEFAULT = 'attention';   // chosen from the trigger-word study: long, no clipped final consonant, 98-100% detection, 0 false accepts
@@ -58,8 +58,7 @@ const LOCAL_CMD_THRESHOLD = 0.3;
 export function commandPhrases(topics) {
   const names = topics.map(spokenName).filter(Boolean);
   const unique = [...new Set(names)].filter(n => !names.some(o => o !== n && o.startsWith(n + ' ')));   // "alpha" is left out while "alpha beta" exists: it would fire first
-  // no on-device 'stop': it fired on 'stock' in 'switch to stock loss swap' (🧑 2026-11-30); stop/pause come from the transcript
-  const fixed = [['CANCEL', 'cancel'], ['POSITIVE', 'positive'], ['NEGATIVE', 'negative'], ['SKIP_FORWARD', 'skip forward'], ['SKIP_BACKWARD', 'skip backward'], ['NUMBER_ONE', 'number one'], ['NUMBER_TWO', 'number two'], ['NUMBER_THREE', 'number three']];
+  const fixed = [['CANCEL', 'cancel'], ['STOP', 'stop'], ['POSITIVE', 'positive'], ['NEGATIVE', 'negative'], ['SKIP_FORWARD', 'skip forward'], ['SKIP_BACKWARD', 'skip backward'], ['NUMBER_ONE', 'number one'], ['NUMBER_TWO', 'number two'], ['NUMBER_THREE', 'number three']];
   return [...fixed.map(([tag, text]) => ({tag, text, threshold: LOCAL_CMD_THRESHOLD})),
     ...unique.map(n => ({tag: 'SWITCH_TO_' + n.toUpperCase().replace(/[^A-Z0-9]+/g, '_'), text: 'switch to ' + n, threshold: LOCAL_CMD_THRESHOLD, say: 'switch to ' + n}))];
 }
@@ -103,9 +102,8 @@ export const isCancel = (t, cancelWord) => /^(?:cancel|cancel that|never mind|sc
 export const hasCancelWord = (text, cancelWord) => normalize(text).split(' ').some(t => t === cancelWord || soundsLikeWord(cancelWord, [t]));
 /** True when the last sentence of `text` is only a cancel phrase ("Some reply. Cancel."). */
 export const endsWithCancel = (text, cancelWord) => isCancel(text.split(/[.!?]+/).map(x => normalize(x)).filter(Boolean).at(-1) ?? '', cancelWord);
-export const NEXT_AGENT_RE = /^(next (agent|thread|unread|unread agent|unread thread|one)|(switch|which|twitch|swish|go)( to)?( the)? next( agent| thread| unread| one)?)$/;   // "switch next", "switch to next", "go next", "next agent"...
-// 🧑 2026-11-30 "switching to the next agent does not work. It repeatedly only registers the next": Whisper heard "switch next" as "Which next?" and "send log" as "Stand log"
-export const SEND_LOG_RE = /^(send|sand|stand|upload) (the )?(log|logs|debug log)$/;
+export const NEXT_AGENT_RE = /^(next (agent|thread|unread|unread agent|unread thread|one)|(switch|go)( to)?( the)? next( agent| thread| unread| one)?)$/;   // "switch next", "switch to next", "go next", "next agent"...
+export const SEND_LOG_RE = /^(send|upload) (the )?(log|logs|debug log)$/;
 export const SWITCH_BACK_RE = /^(switch back|go back|previous agent|(go|switch) back to (the )?previous agent|switch to (the )?previous agent)$/;
 export const POSITIVE_RE = /^(positive|yes|yeah|yep|sure|ok|okay|correct)$/;
 export const NEGATIVE_RE = /^(negative|no|nope|cancel|cancel that|none|never mind|scratch that|stop)$/;

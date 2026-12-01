@@ -3,7 +3,7 @@
  * Raw PCM through an AudioWorklet avoids MediaRecorder, whose chunks are not independently decodable and which is flaky on iOS.
  * Clips without speech are dropped.
  */
-import {t} from './i18n.mjs?v=eb24d6a667';
+import {t} from './i18n.mjs?v=a49ec8e656';
 const TARGET_HZ = 16000;
 const MAX_CLIP_S = 10;
 const PAUSE_MS = 700;
@@ -72,9 +72,9 @@ function resampleToWav(frames, fromHz) {
 }
 
 /** `start()` resolves to `{ok: true}` or `{ok: false, error}`. `onClip(blob, {ms})` per clip, `onLevel(0..1)` ~23 times a second. */
-export const EARCON_NOTES = {disconnected: [[880, 220]], ready: [880, 1320], done: [1320, 880], cancel: [1319, 1047, 784], command: [740, 0, 740], tick: [1568], updated: [988, 740, 988], interrupted: [1000, 850, 720, 620], empty: [1100, 0, 1100], error: [1400, 1000, 1400, 1000], limited: [1568, 0, 1568, 0, 1568], pulseInput: [220, 0, 330], pulseCommand: [220, 0, 220]};   // every note is 600-1600 Hz: phone speakers play lower tones too quietly
+export const EARCON_NOTES = {ready: [880, 1320], done: [1320, 880], cancel: [1319, 1047, 784], command: [740, 0, 740], tick: [1568], updated: [988, 740, 988], interrupted: [1000, 850, 720, 620], empty: [1100, 0, 1100], error: [1400, 1000, 1400, 1000], limited: [1568, 0, 1568, 0, 1568], pulseInput: [220, 0, 330], pulseCommand: [220, 0, 220]};   // every note is 600-1600 Hz: phone speakers play lower tones too quietly
 
-export function createRecorder({kept, log, partialReady = () => true, pieceMsPerAudioS = () => 100, pieceTight = () => false, onClip, onLevel, onBarge, onCommandClip, onEarcon, onKwsAudio, onSpeechOnset}) {
+export function createRecorder({log, partialReady = () => true, pieceMsPerAudioS = () => 100, pieceTight = () => false, onClip, onLevel, onBarge, onCommandClip, onEarcon, onKwsAudio, onSpeechOnset}) {
   /** Every change of the iOS audio session type goes through here and is logged (`route ...`): changes make the output volume jump. */
   const setSession = type => { try { if (navigator.audioSession.type !== type) { navigator.audioSession.type = type; log('route', `audioSession.type -> ${type}`); } } catch { /* unsupported */ } };
   let epoch = 0, ctx = null, stream = null, node = null, sourceNode = null, warm = null, capturing = false, listening = false, replyMode = false, backoff = false, earconUntilMs = 0, speechMuteUntilMs = 0, overPromptFired = false, sustainMs = 0, idleTimer = 0;
@@ -128,10 +128,7 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     if (!capturing && !frames.length) {   // voice control: only sustained speech (not echo blips) barges in
       if (performance.now() < earconUntilMs) {   // our own chime or prompt must not count as speech: no barge-in, no clip
         if (performance.now() >= speechMuteUntilMs && speaking) { sustainMs += ms; if (sustainMs >= BARGE_MS && !overPromptFired) { overPromptFired = true; log('mic', 'speech over our own prompt: spotters restarted'); onSpeechOnset?.(); } } else { sustainMs = 0; if (!speaking) overPromptFired = false; }   // but the keyword spotters still restart on a start word spoken over it
-        // 🧑 "the command mode. Not really worked well. It keeps saying 'command not recognized.' ... As soon as the command mode start word ends, whatever it is. After it, should be considered the command."
-        // Inside a session the audio is kept (not heard as speech yet, not dropped): "potato switch to ..." is said straight through the 0.7 s command chime, and its first words used to vanish.
-        if (replyMode) { preroll.push(frame); while (preroll.length * ms > LISTEN_PREROLL_MS) preroll.shift(); } else preroll = [];
-        return;
+        preroll = []; return;
       }
       if (!speaking && sustainMs >= 80 && sustainMs < BARGE_MS) log('mic', `near miss: speech ${Math.round(sustainMs)}ms < ${BARGE_MS}ms (level ${level.toFixed(3)}, floor ${noise.toFixed(3)})`);
       sustainMs = speaking ? sustainMs + ms : 0;
@@ -162,27 +159,23 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     const mine = ++epoch;
     const cancelled = () => epoch !== mine;
     setSession('play-and-record');
-    const held = kept.mic?.ctx.state !== 'closed' && kept.mic?.stream.active ? kept.mic : null;   // an app swap leaves the open microphone in `kept`: no new permission is needed
-    const c = held?.ctx ?? new (window.AudioContext || window.webkitAudioContext)();
-    let s = held?.stream ?? null;
+    const c = new (window.AudioContext || window.webkitAudioContext)();
+    let s = null;
     const abandon = () => { s?.getTracks().forEach(t => t.stop()); c.close().catch(() => {}); throw Error('cancelled'); };   // `teardown` ran while this build was still waiting
     try {
-      if (held) { log('mic', 'taking over the open microphone'); if (cancelled()) throw Error('cancelled'); }
-      else {
-        const resumed = c.resume();
-        s = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
-        if (cancelled()) abandon();
-        await Promise.race([resumed, new Promise(r => setTimeout(r, 400))]);   // stays suspended until a gesture on iOS; a later tap resumes it
-        if (cancelled()) abandon();
-        const url = URL.createObjectURL(new Blob([WORKLET], {type: 'text/javascript'}));
-        await c.audioWorklet.addModule(url);
-        URL.revokeObjectURL(url);
-        if (cancelled()) abandon();
-        for (const t of s.getTracks()) for (const ev of ['mute', 'unmute', 'ended']) t.addEventListener(ev, () => log('route', `mic track ${ev}`));
-      }
-    } catch (error) { if (error.message !== 'cancelled' && !held) { s?.getTracks().forEach(t => t.stop()); c.close().catch(() => {}); } throw error; }
-    ctx = c; stream = s; kept.mic = {ctx, stream};
-    c.addEventListener('statechange', () => log('route', `audio context ${c.state}`));
+      const resumed = c.resume();
+      s = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+      if (cancelled()) abandon();
+      for (const t of s.getTracks()) for (const ev of ['mute', 'unmute', 'ended']) t.addEventListener(ev, () => log('route', `mic track ${ev}`));
+      c.addEventListener('statechange', () => log('route', `audio context ${c.state}`));
+      await Promise.race([resumed, new Promise(r => setTimeout(r, 400))]);   // stays suspended until a gesture on iOS; a later tap resumes it
+      if (cancelled()) abandon();
+      const url = URL.createObjectURL(new Blob([WORKLET], {type: 'text/javascript'}));
+      await c.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      if (cancelled()) abandon();
+    } catch (error) { if (error.message !== 'cancelled') { s?.getTracks().forEach(t => t.stop()); c.close().catch(() => {}); } throw error; }
+    ctx = c; stream = s;
     sourceNode = ctx.createMediaStreamSource(stream);
     node = new AudioWorkletNode(ctx, 'cap');
     node.connect(ctx.destination);
@@ -202,7 +195,6 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     node?.disconnect(); sourceNode?.disconnect();
     stream?.getTracks().forEach(track => track.stop());
     ctx?.close().catch(() => {});
-    if (kept.mic?.ctx === ctx) kept.mic = null;
     setSession('playback');
     ctx = stream = node = sourceNode = warm = null;
     log('mic', 'released');
@@ -276,13 +268,6 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     /** ms since the microphone last heard speech (Infinity when the mic is off): playback starts only after a quiet spell. */
     quietMs: () => (!ctx || (!capturing && !listening)) ? Infinity : performance.now() - lastSpeechAt,
     active: () => capturing,
-    /** An app swap: lets go of the capture nodes but leaves the microphone open in `kept` for the next version. */
-    detach() {
-      epoch++; capturing = listening = false;
-      if (node) node.port.onmessage = null;
-      node?.disconnect(); sourceNode?.disconnect();
-      ctx = stream = node = sourceNode = warm = null;
-    },
     /** True while the microphone stream is open (dictation or voice control). */
     micOpen: () => !!ctx,
   };

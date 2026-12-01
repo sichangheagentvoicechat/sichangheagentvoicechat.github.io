@@ -3,16 +3,17 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=eb24d6a667';
-import {createKeywordSpotter} from './kws.mjs?v=eb24d6a667';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=eb24d6a667';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=eb24d6a667';
-import {itemsOf} from './model.mjs?v=eb24d6a667';
-import {$, toast} from './chrome.mjs?v=eb24d6a667';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=a49ec8e656';
+import {createKeywordSpotter} from './kws.mjs?v=a49ec8e656';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=a49ec8e656';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=a49ec8e656';
+import {itemsOf} from './model.mjs?v=a49ec8e656';
+import {$, toast} from './chrome.mjs?v=a49ec8e656';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=eb24d6a667';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=a49ec8e656';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
+const END_WORD_CHECK_MS = 450, END_WORD_QUIET_MS = 300;   // a local end word sends only if the mic was quiet for the last 300 ms of a 450 ms look-ahead
 const FOLLOW_UP_GRACE_MS = 6000;
 const EMPTY_SESSION_MS = 8000;
 const COMMAND_SILENCE_MS = 8000;
@@ -36,7 +37,7 @@ const COMMAND_SOUND_MS = EARCON_NOTES.command.length * EARCON_NOTE_S * 1000;
  */
 export function createVoiceControl(ctx) {
   const {store, log, lat, player, zulip, voice, model, draft} = ctx;
-  const kwsSpotter = createKeywordSpotter({log, kept: ctx.kept});
+  const kwsSpotter = createKeywordSpotter({log});
 
   // ---- settings ----
   const kwsEnabled = () => store.get('voice2-kws', null) ?? true;   // on-device recognition is the default; the toggle in Settings turns it off
@@ -76,14 +77,11 @@ export function createVoiceControl(ctx) {
   const SKIP_COUNT_WAIT_MS = 6000, SKIP_IDLE_MS = 1200;   // 🧑 2026-11-22 "recognize the command quickly. Play an acknowledgement sound ... and then start playing. Instead of flickering around": the sound confirms at once, playback waits for the count (the transcript took ~1.9 s in the log) and moves once   // 🧑 "I don't want the skip command to become slow. Maybe wait for one second"   // how long an on-device "skip" waits for the transcript's count
   let lastLocalNav = null;   // {dir, ms}: a "skip forward/backward" heard on the device; the transcript may add a count
   let startWordUploads = [], emptyRun = 0, backoffUntil = 0;
-  // 🧑 "Pause does not work ... Pause means we stop doing whatever ... everything should be paused after ... Another command, starting with the command start word. And resume before we consider it."
-  // Suspended by the spoken "pause" until "<command word> resume": no playback, no sounds, no announcements, no barge-in, no input mode, no uploads. Only the command word opens a (quiet) session, and only resume works in it.
-  let suspended = false;
   let emptyClosedAt = 0;   // when an empty session last timed out: speech that began within EMPTY_GRACE_MS after it was meant for that session
 
   const choiceOpen = () => !!pendingChoice && Date.now() < pendingChoice.until;
   /** One gate: manual dictation, an open session, an utterance being captured or transcribed, an announcement, an open switch question. No playback starts while it is true. */
-  const userSpeaking = () => suspended || ctx.dictating() || !!vc || utterancePending || Date.now() < announcingUntil || choiceOpen();
+  const userSpeaking = () => ctx.dictating() || !!vc || utterancePending || Date.now() < announcingUntil || choiceOpen();
   const utteranceDone = () => { utterancePending = false; clearTimeout(utteranceTimer); if (!userSpeaking()) ctx.maybeAutoplay(); };
   const setDraft = text => { draft.value = text; ctx.autosize(); };
   const joinText = (...xs) => xs.filter(Boolean).join(' ');
@@ -109,27 +107,25 @@ export function createVoiceControl(ctx) {
   }
   let vcShown = ['off', 'off'];
   const setVcState = (state, key) => { vcShown = [state, key]; showModeBanner(); const label = tr('vc.' + key); $('listen').dataset.state = state; $('listen-label').textContent = label; $('listen').title = tr('vc.aria', {label}); $('listen').setAttribute('aria-label', tr('vc.aria', {label})); };
-  const vcIdle = () => { if (suspended) { setVcState('paused', 'suspended'); return; } const playing = ['playing', 'loading'].includes(player.position().status); setVcState(playing ? 'listening' : 'on', playing ? 'listening' : 'paused'); };
+  const vcIdle = () => { const playing = ['playing', 'loading'].includes(player.position().status); setVcState(playing ? 'listening' : 'on', playing ? 'listening' : 'paused'); };
 
   const recorder = createRecorder({
-    kept: ctx.kept,
     pieceMsPerAudioS: () => voice.sttMsPerAudioS(),
     log, pieceTight: () => zulip.lowBudget() || zulip.callsLastMinute() > PIECE_TIGHT_CALLS_PER_MIN, partialReady: () => !pieceBusy && !zulip.rateLimitedForMs() && !zulip.lowBudget() && zulip.callsLastMinute() < PIECE_MAX_CALLS_PER_MIN, onClip: ctx.onClip, onLevel: ctx.onLevel, onBarge, onCommandClip,
     onSpeechOnset: () => { lastVoiceMs = Date.now(); if (!kwsSpotter.ready()) return; for (const w of kwsSpotter.restart(0.6)) onKwsHit(w); if (vc?.mode === 'command' || choiceOpen()) for (const tag of kwsSpotter.restartCommands(0.6)) onCommandHit(tag); },
     onKwsAudio: samples => { for (const w of kwsSpotter.feed(samples)) onKwsHit(w); if (vc?.mode === 'command' || choiceOpen()) for (const tag of kwsSpotter.feedCommands(samples)) onCommandHit(tag); },
-    onEarcon: kind => { if (suspended && kind !== 'command' && kind !== 'tick') return; lastPulseMs = Date.now(); player.earcon(EARCON_NOTES[kind], EARCON_NOTE_S, EARCON_GAIN[kind] ?? 0.45); try { navigator.vibrate?.(kind === 'cancel' ? [60, 40, 60] : 0); } catch { /* unsupported (iOS) */ } if (lastHitAt && Date.now() - lastHitAt < 1500) log('lat', `local hit -> ${kind} sound started in ${Date.now() - lastHitAt}ms`); },
+    onEarcon: kind => { lastPulseMs = Date.now(); player.earcon(EARCON_NOTES[kind], EARCON_NOTE_S, EARCON_GAIN[kind] ?? 0.45); try { navigator.vibrate?.(kind === 'cancel' ? [60, 40, 60] : 0); } catch { /* unsupported (iOS) */ } if (lastHitAt && Date.now() - lastHitAt < 1500) log('lat', `local hit -> ${kind} sound started in ${Date.now() - lastHitAt}ms`); },
   });
 
   /** Our own spoken prompt: the microphone ignores speech while it plays; a keyword still interrupts it. */
-  function sayAndMute(text) { if (suspended) return; sayingUntil = Date.now() + 2500 + text.length * 70; recorder.muteFor(2500 + text.length * 70, true); player.say(text).then(ms => { sayingUntil = Date.now() + ms; recorder.muteFor(ms, true); }); }
-  function sayThen(text, then) { if (suspended) { then(); return; } sayingUntil = Date.now() + 2500 + text.length * 70; recorder.muteFor(2500 + text.length * 70, true); player.say(text).then(ms => { sayingUntil = Date.now() + (ms || 0); recorder.muteFor(ms || 0, true); setTimeout(then, (ms || 0) + 150); }, () => then()); }
+  function sayAndMute(text) { sayingUntil = Date.now() + 2500 + text.length * 70; recorder.muteFor(2500 + text.length * 70, true); player.say(text).then(ms => { sayingUntil = Date.now() + ms; recorder.muteFor(ms, true); }); }
+  function sayThen(text, then) { sayingUntil = Date.now() + 2500 + text.length * 70; recorder.muteFor(2500 + text.length * 70, true); player.say(text).then(ms => { sayingUntil = Date.now() + (ms || 0); recorder.muteFor(ms || 0, true); setTimeout(then, (ms || 0) + 150); }, () => then()); }
   function interruptPrompt(by) { player.stopSay(); sayingUntil = 0; announcingUntil = 0; recorder.unmute(); log('vc', `prompt interrupted by ${by}`); }
 
   // ---- on-device keywords ----
   /** "attention" opens a session at once (pausing playback, no upload); "potato" from standby enters command mode; "tornado" cancels; "tomato" ends command mode or sends. */
   function onKwsHit(word) {
     if (!voiceControl || !kwsEnabled() || ctx.dictating() || Date.now() - (kwsHitMs[word] ?? 0) < 1500) return;   // the same word twice in a row is one hit; a different word may follow at once ("attention potato")
-    if (suspended && word !== 'POTATO') return;   // suspended: only the command word is heard
     kwsHitMs[word] = lastHitAt = Date.now();
     if (Date.now() < sayingUntil && word !== 'TOMATO') interruptPrompt(word);   // "attention" right after a switch cuts "Now on X" short
     log('vc', `on-device keyword: ${word}`);
@@ -146,29 +142,14 @@ export function createVoiceControl(ctx) {
     } else if (word === 'TOMATO' && vc?.mode === 'command') {
       leaveCommandMode('end word on device');
     } else if (word === 'TOMATO' && vc && normalize(resumePhrase()) === 'tomato') {
-      // 🧑 "Why does the app wait? For silence ... for the end word to be unique, so that cut immediately when the end word is detected. On the client side. ... it should be instant."
-      // 🧑 "I do like the instant. Notification ... And then send whatever to the server, and if the server thinks that's not the end word, we would send that message information back to the client, which would play a notification sound."
-      // The hit cuts the recording and plays the end sound at once; the last piece is transcribed. The end word in it posts the reply (addToSession); anything else reopens input mode with the text kept.
-      startEndCheck();
+      // 🧑 "I was talking, and then your response came": the spotter can hit mid-sentence. A real end word is followed by quiet; if speech goes on, the server transcript decides.
+      const session = vc;
+      setTimeout(() => {
+        if (vc !== session || session.ending) return;
+        if (recorder.quietMs() < END_WORD_QUIET_MS) { log('vc', 'end word on device ignored: speech continues, the transcript decides'); return; }
+        sendVoiceReplyNow('end word on device');
+      }, END_WORD_CHECK_MS);
     }
-  }
-  const END_CHECK_MS = 8000;   // no transcript of the last piece by then: reopen rather than post a guess
-  function startEndCheck() {
-    if (!vc || vc.ending || vc.verifying) return;
-    clearTimeout(vc.timer); clearTimeout(vc.emptyTimer); vc.timer = vc.emptyTimer = 0;
-    vc.verifying = true; vc.verifyPiece = undefined;
-    recorder.flush();   // hands the last piece to onCommandClip as final; speech after this starts a new piece, so nothing said meanwhile is lost
-    if (vc.verifyPiece === undefined) { vc.verifying = false; log('vc', 'end word on device but nothing recorded: ignored'); armSessionTimer(); return; }   // no audio to check
-    recorder.beep('done'); setVcState('sending', 'sending'); log('vc', 'end word on device: stopped, checking the transcript');
-    const session = vc;
-    vc.verifyTimer = setTimeout(() => { if (vc === session) endNotConfirmed('no transcript in time'); }, END_CHECK_MS);
-  }
-  /** The server did not hear the end word (a false hit): nothing is posted; input mode is back with all text kept. */
-  function endNotConfirmed(why) {
-    if (!vc?.verifying) return;
-    clearTimeout(vc.verifyTimer); vc.verifying = false; vc.verifyPiece = undefined;
-    log('vc', `end word not confirmed (${why}): input mode again, text kept`);
-    recorder.beep('ready'); setVcState('dictating', 'sayReply'); armSessionTimer();
   }
   function onCommandHit(tag) {
     const inCommand = vc?.mode === 'command';
@@ -192,7 +173,6 @@ export function createVoiceControl(ctx) {
       closeSessionForChoice(); ctx.switchTopic(name, true); vcIdle(); return;
     }
     if (!inCommand) return;
-    if (suspended && tag !== 'PLAY' && tag !== 'RESUME' && tag !== 'CONTINUE') return;   // suspended: only resume
     if (tag === 'SKIP_FORWARD' || tag === 'SKIP_BACKWARD') {   // runs once now; a spoken count ("skip forward three") is added when the transcript arrives
       // 🧑 "skip backward, and with a number. It tries to skip too quickly, and sometimes doesn't register that number": the skip now waits for the transcript's count; one step if none comes.
       const dir = tag === 'SKIP_FORWARD' ? 1 : -1;
@@ -231,7 +211,7 @@ export function createVoiceControl(ctx) {
     vcIdle();
   }
   function onBarge() {
-    if (ctx.dictating() || (suspended && !vc)) return;   // suspended: speech is not even noticed until the command word opens a session
+    if (ctx.dictating()) return;
     if (!vc) lat.begin('sw', 'startword');   // speech onset
     log('vc', `speech detected while ${player.position().status}${vc ? ' (session open)' : ''}`);
     utterancePending = true; clearTimeout(utteranceTimer); utteranceTimer = setTimeout(utteranceDone, 6000);
@@ -241,11 +221,10 @@ export function createVoiceControl(ctx) {
   let pieceBusy = false;   // a refresh of the growing piece is being transcribed: the next one waits for it
   let clipsInFlight = 0;   // clips whose transcription is still running
   async function onCommandClip(blob, meta = {}) {
-    if (ctx.dictating() || (suspended && !vc)) return;   // suspended: nothing is uploaded outside a command session
+    if (ctx.dictating()) return;
     if (!vc && !pendingChoice && kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500) { await new Promise(r => setTimeout(r, LATE_HIT_WAIT_MS)); if (ctx.dictating()) return; }   // 🧑 2026-11-26 a start word's hit arrived 0.1 s after its clip was dropped as keyword-less
     if (vc && meta.piece) { const e = vc.pieces.get(meta.piece.id) ?? (vc.pieces.set(meta.piece.id, {text: '', part: {blob, text: null, fromCommand: false, piece: meta.piece.id, applied: 0}}), vc.pieces.get(meta.piece.id)); if (!(vc.parts ??= []).includes(e.part)) vc.parts.push(e.part); Object.assign(e.part, {blob, seq: meta.piece.seq}); if (meta.final) e.part.text = null; meta.part = e.part; }   // one part per piece: each refresh replaces its audio and makes its text stale until the new transcript arrives
     else if (vc) { meta.part = {blob, text: vc.mode === 'command' ? '' : null, fromCommand: vc.mode === 'command'}; (vc.parts ??= []).push(meta.part); if (vc.unconfirmed && Date.now() - (meta.ms ?? 0) <= vc.openedAt + 300) { meta.part.opening = true; vc.unconfirmed = false; } }   // kept so a spotted end word can send the audio itself; speech in command mode is never reply text
-    if (vc?.verifying && meta.final && meta.piece && vc.verifyPiece === undefined) vc.verifyPiece = meta.piece.id;
     clipsInFlight++; if (meta.piece && !meta.final) pieceBusy = true;
     try { await handleCommandClip(blob, meta); } finally { clipsInFlight--; if (meta.piece) pieceBusy = false; if (vc && !vc.ending && !vc.timer && !vc.emptyTimer && !recorder.inUtterance()) armSessionTimer(); utterancePending = false; clearTimeout(utteranceTimer); if (!userSpeaking()) ctx.maybeAutoplay(); }
   }
@@ -290,7 +269,7 @@ export function createVoiceControl(ctx) {
     if (!r.ok && meta.piece && !meta.final) { log('vc', `piece refresh failed: ${r.error}`); return; }   // a refresh is only a preview; the final piece goes out as audio if it fails too
     if (!r.ok) {   // a transient failure is silent: inside a reply the clip stays as audio and goes out with the reply; the user is told what to do only once
       log('vc', `stt failed: ${r.error}`);
-      if (vc?.mode === 'command' && !suspended) {   // 🧑 command mode with no connection gave zero feedback: say what still works (the on-device words), at most every 6 s
+      if (vc?.mode === 'command') {   // 🧑 command mode with no connection gave zero feedback: say what still works (the on-device words), at most every 6 s
         if (Date.now() - (vc.toldCommandOffline ?? 0) > 6000) { vc.toldCommandOffline = Date.now(); recorder.beep('empty'); toast(tr('vc.noConnToast')); sayAndMute(tr('say.noConnCmd')); }
       } else if (vc && !vc.toldOffline) { vc.toldOffline = true; sayAndMute(tr('say.connLost')); }
       if (vc) armSessionTimer();
@@ -313,7 +292,7 @@ export function createVoiceControl(ctx) {
     if (!listening && normalize(heard) && ((meta.speechMs ?? 1e9) < START_MIN_SPEECH_MS || r.noSpeechProb > START_MAX_NO_SPEECH || r.avgLogprob < START_MIN_LOGPROB)) {
       log('vc', 'rejected as noise: too short or low confidence'); standby(); return;
     }
-    if (!normalize(heard) && meta.piece && vc) { setPiece(meta.piece.id, ''); if (vc.verifying && vc.verifyPiece === meta.piece.id) endNotConfirmed('empty transcript'); if (vc.mode !== 'command') armSessionTimer(); vcIdle(); return; }
+    if (!normalize(heard) && meta.piece && vc) { setPiece(meta.piece.id, ''); if (vc.mode !== 'command') armSessionTimer(); vcIdle(); return; }
     if (!normalize(heard)) { if (!vc) { noteStartResult(false); recorder.setReplyMode(false); resumeBarge(); } else armSessionTimer(); vcIdle(); return; }   // noise must not cancel the end-of-reply timer for good
     if (lastLocalNav) {   // "skip forward three": the device heard the skip and waits for this transcript's count
       const said = normalize(afterStartWord(heard) ?? heard).replace(new RegExp(`^${commandWord()}\\s+`), ''), nav = navCommand(said), d = lastLocalNav.dir;
@@ -336,7 +315,7 @@ export function createVoiceControl(ctx) {
     const body = normalize(afterStartWord(heard) ?? heard);   // a clip that begins with the start word (the on-device spotter already opened the session) still holds what follows it
     if (meta.part?.opening && vc.mode === 'command') {   // 🧑 2026-11-26 the spotter heard POTATO for a start word and every sentence after it was dropped
       const first = normalize(heard).split(' ')[0] ?? '';
-      if (afterStartWord(heard) !== null && !isCommandWord(first) && !suspended) {
+      if (afterStartWord(heard) !== null && !isCommandWord(first)) {
         log('vc', `local command word was wrong: the clip says "${heard}"; input mode`);
         clearTimeout(vc.timer); vc.mode = 'input'; vc.sawCommand = false; meta.part.fromCommand = false; vc.parts.forEach(p => { p.fromCommand = false; });
         recorder.beep('ready'); setVcState('dictating', 'sayReply');
@@ -390,7 +369,6 @@ export function createVoiceControl(ctx) {
   /** Back to INPUT mode with the draft kept. */
   function leaveCommandMode(why) {
     if (!vc || vc.mode !== 'command') return;
-    if (suspended) { clearTimeout(vc.timer); clearTimeout(vc.emptyTimer); setDraft(vc.base); vc = null; recorder.setReplyMode(false); log('vc', `suspended: command session closed (${why})`); vcIdle(); return; }   // no input mode, no sound, no resuming
     if (why === 'silence' && !vc.text.trim()) { clearTimeout(vc.timer); clearTimeout(vc.emptyTimer); log('vc', 'command mode left (silence) with nothing dictated: standby'); setDraft(vc.base); vc = null; recorder.setReplyMode(false); recorder.beep('done'); ctx.resumeAfterPause(); vcIdle(); return; }   // 🧑 an unrecognized command must not end in input mode
     clearTimeout(vc.timer); vc.mode = 'input'; recorder.setPieceMode(true); log('vc', `command mode left (${why}); back to input`);
     recorder.beep('ready'); setVcState('dictating', 'sayReply');
@@ -398,15 +376,11 @@ export function createVoiceControl(ctx) {
   }
   /** Words after the command word, executed in order: "next three back one switch to human manager". Unknown words are ignored; nothing here becomes text. */
   function runCommands(text, raw = '') {
-    let tokens = normalize(text).split(' ').filter(Boolean).filter(t => !isCommandWord(t));
-    if (suspended) {   // only resume counts; everything else is ignored without a sound
-      if (!tokens.some(t => /^(play|resume|continue)$/.test(t))) { log('vc', `suspended: ignored "${tokens.join(' ')}"`); if (vc) armCommandTimer(); return []; }
-      tokens = ['resume'];
-    }
+    const tokens = normalize(text).split(' ').filter(Boolean).filter(t => !isCommandWord(t));
     const done = [];
     const said = [];   // what was done, in words: a bare sound never says which command it was
     const tick = (name, words = name) => { done.push(name); said.push(words); if (name !== 'navigate') recorder.beep('tick'); };   // a navigation is acknowledged by its spoken "Back N" alone: no extra beep
-    let navigated = false, left = false, pausing = false; const ignored = [], navs = [];
+    let navigated = false, left = false; const ignored = [], navs = [];
     const finishSession = (discard = false) => { if (!vc) return; clearTimeout(vc.timer); clearTimeout(vc.emptyTimer); setDraft(discard ? vc.base : vc.base + (vc.text ? (vc.base ? ' ' : '') + vc.text : '')); ctx.saveDraft(); vc = null; recorder.setReplyMode(false); };
     while (tokens.length && vc) {
       const t = tokens[0], two = tokens.slice(0, 2).join(' ');
@@ -420,8 +394,8 @@ export function createVoiceControl(ctx) {
       if (CANCEL_RE.test(two) || CANCEL_RE.test(t)) { cancelSession(); return done; }
       const take = [5, 4, 3, 2, 1].find(n => navCommand(tokens.slice(0, n).join(' ')));   // longest prefix that is one navigation command ("next three", "previous message", "back")
       if (take) { const nav = navCommand(tokens.splice(0, take).join(' ')); navs.push(nav); tick('navigate', `${nav.unread ? tr('nav.unread') : nav.restart ? tr('nav.restart') : nav.dir === 0 ? tr('nav.again') : nav.whole ? (nav.dir > 0 ? tr('nav.nextMsg') : tr('nav.backMsg')) : nav.dir > 0 ? tr('nav.next') : tr('nav.back')}${nav.count > 1 ? ' ' + nav.count : ''}`); navigated = true; continue; }
-      if (/^(stop|pause|wait)$/.test(t)) { tokens.shift(); player.pause(); ctx.holdPlayback?.(true); tick('pause', tr('say.paused')); if (t === 'pause') pausing = true; continue; }
-      if (/^(play|resume|continue)$/.test(t)) { tokens.shift(); if (suspended) { suspended = false; log('vc', 'resumed from pause'); } tick('play', tr('say.playing')); navigated = true; ctx.holdPlayback?.(false); ctx.resumeAfterPause(); continue; }
+      if (/^(stop|pause|wait)$/.test(t)) { tokens.shift(); player.pause(); ctx.holdPlayback?.(true); tick('pause', tr('say.paused')); continue; }
+      if (/^(play|resume|continue)$/.test(t)) { tokens.shift(); tick('play', tr('say.playing')); navigated = true; ctx.holdPlayback?.(false); ctx.resumeAfterPause(); continue; }
       log('vc', `command mode ignored "${t}"`); tokens.shift(); ignored.push(t);
     }
     const kept0 = raw && vc ? withoutStrayEndWords((afterStartWord(raw) ?? raw).trim()) : '';
@@ -429,11 +403,6 @@ export function createVoiceControl(ctx) {
     // Only a real sentence is kept: at least 3 words, or 6 Chinese characters; anything shorter is noise or the command word misheard, and is dropped quietly.
     const sentence = t => t.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length >= 3 || (t.match(/[\u3400-\u9fff]/g) ?? []).length >= 6;
     const kept = sentence(kept0) ? kept0 : '';
-    // 🧑 "an utterance that matches no command but fuzzy-matches an agent name (like "to a terminal vis") switches to that agent": a bare name, or "to <name>", after the command word
-    if (!done.length && ignored.length && vc && !suspended) {
-      const spoken = ignored.join(' ').replace(/^((to|a|an|the|agent)\s+)+/, ''), ranked = spoken ? rank(spoken) : [];
-      if (clearWinner(ranked)) { log('vc', `bare agent name "${ignored.join(' ')}": switching to ${ranked[0].t.name}`); done.push('switch'); recorder.beep('tick'); finishSession(true); voiceSwitch(spoken); return done; }
-    }
     if (!done.length && ignored.length && vc && !kept && kept0 && !sentence(ignored.join(' '))) { log('vc', `command mode: "${kept0}" too short to be a reply or a command; ignored`); if (vc && !left) armCommandTimer(); return done; }
     if (!done.length && ignored.length && vc && kept) {   // 🧑 2026-11-26 "a sentence heard in command mode that isn't a command must not be thrown away": it joins the reply text; "tomato" or silence returns to input mode with it
       log('vc', `not a command: kept as reply text "${kept}"`); appendText(kept); showSessionText();
@@ -447,11 +416,6 @@ export function createVoiceControl(ctx) {
     else if (said.length) sayAndMute(said.join(tr('sep')));   // e.g. "paused"
     else for (const nav of navs) ctx.navigate(nav);
     if (navigated && vc && !left) { finishSession(); vcIdle(); left = true; }
-    // 🧑 "we are still having the command mode staying in the command mode while a command has already been registered; we should exit that mode after commands are issued"
-    if (done.length && vc && !left) { log('vc', 'command done: command mode closed'); finishSession(); vcIdle(); left = true; }
-    if (pausing) {   // after the "paused" confirmation: from here on nothing happens until the command word and resume
-      suspended = true; pendingChoice = null; clearTimeout(lastLocalNav?.timer); lastLocalNav = null; log('vc', 'suspended: everything is off until the command word and resume'); vcIdle();
-    }
     if (vc && !left) armCommandTimer();
     return done;
   }
@@ -485,7 +449,7 @@ export function createVoiceControl(ctx) {
   }
   /** Earcon plus "Now on <agent>", so a switch to an agent with nothing to play is still noticeable; unread messages play afterwards. Silent unless voice control is on. */
   function announceSwitch(topic, confirmed = false) {
-    if (!voiceControl || suspended) return;
+    if (!voiceControl) return;
     const willPlay = model.unreadAgentMessages(topic).some(m => itemsOf(m).length);
     const resumeLater = ms => setTimeout(() => { if (ctx.current() === topic) ctx.maybeAutoplay(); }, ms);
     if (confirmed) { recorder.beep('command'); log('vc', 'switch confirmed: click'); }   // heard at once: the same double click as entering command mode
@@ -503,10 +467,9 @@ export function createVoiceControl(ctx) {
   let lastVoiceMs = 0, lastPulseMs = 0;
   setInterval(() => showModeBanner(), 500);   // hides it after MODE_BANNER_MS or when the session ends
   setInterval(() => {   // the mode beat: only in an open session, only while nobody (neither the human nor the app) is making sound
-    // 🧑 "play the indicator sounds of the input and command regardless of whether the user is still speaking, so they know they are in the correct mode"
-    if (!vc || suspended || vc.ending || Date.now() < sayingUntil || recorder.earconLeftMs() > 0) return;
+    if (!vc || vc.ending || recorder.inUtterance() || Date.now() < sayingUntil || recorder.earconLeftMs() > 0) { if (recorder.inUtterance()) lastVoiceMs = Date.now(); return; }
     if (['playing', 'loading'].includes(player.position().status) || lastLocalNav) return;
-    const quietSince = Math.max(lastPulseMs, vc.openedAt ?? 0);
+    const quietSince = Math.max(lastVoiceMs, lastPulseMs, vc.openedAt ?? 0);
     if (Date.now() - quietSince < MODE_PULSE_MS) return;
     lastPulseMs = Date.now(); recorder.beep(vc.mode === 'command' ? 'pulseCommand' : 'pulseInput'); showModeBanner(true);
   }, 500);
@@ -544,8 +507,6 @@ export function createVoiceControl(ctx) {
     }
     if (endsCancel(heard, cancelWord())) { cancelSession(); return; }   // "... cancel" at the end of any utterance cancels the whole reply
     clearTimeout(vc.emptyTimer); vc.emptyTimer = 0;
-    const checking = !!piece && vc.verifying && vc.verifyPiece === piece.id;
-    if (checking && stripResumePhrase(heard) === null) endNotConfirmed('transcript has no end word');
     if (stripResumePhrase(heard) !== null && !vc.sending) { const t = (afterStartWord(heard) ?? heard).trim(); if (piece) setPiece(piece.id, t); else { appendText(t); showSessionText(); } recorder.drop(); sendVoiceReplyNow('end word in the transcript'); return; }   // what follows the end word is dropped with the open piece   // no quiet window
     { const t = withoutStrayEndWords((afterStartWord(heard) ?? heard).trim()); if (piece) setPiece(piece.id, t); else { appendText(t); showSessionText(); } }
     setVcState('dictating', 'dictating');
@@ -553,7 +514,7 @@ export function createVoiceControl(ctx) {
   }
   /** (Re)starts the end-of-reply timer: end word + short silence, else the long silence; an empty session gets the empty timeout. */
   function armSessionTimer() {
-    if (!vc || vc.ending || vc.verifying) return;   // the end-word check decides
+    if (!vc || vc.ending) return;
     clearTimeout(vc.timer); clearTimeout(vc.emptyTimer);
     if (recorder.inUtterance()) return;   // still talking: the clip being recorded will arm the timer when its transcript arrives
     const silenceMs = stripResumePhrase(vc.text) !== null ? RESUME_SILENCE_MS : Number(store.get('voice2-long-silence-s', LONG_SILENCE_DEFAULT_S)) * 1000;
@@ -577,7 +538,7 @@ export function createVoiceControl(ctx) {
   /** The end word was heard: no quiet window, no waiting for transcripts. The clip in progress is cut here and the service transcribes whatever is not yet text. */
   function sendVoiceReplyNow(why) {
     const reply = vc; if (!reply || reply.ending) return;
-    reply.ending = true; clearTimeout(reply.verifyTimer);
+    reply.ending = true;
     recorder.flush();   // hands the last clip to onCommandClip, which records it in reply.parts
     clearTimeout(reply.timer); clearTimeout(reply.emptyTimer);
     // A piece whose newest audio has no transcript yet goes as audio (its older preview text is not trusted); finished text goes as text.
@@ -593,7 +554,7 @@ export function createVoiceControl(ctx) {
       const asm = assembleReply(items.map(i => i.text ?? ''), {cancelWord: cancelWord(), commandWord: commandWord()});
       if (asm.discard || !asm.text) { log('vc', `reply not sent (${asm.why ?? 'only control words'})`); setDraft(reply.base); ctx.saveDraft(); recorder.beep('cancel'); ctx.resumeAfterPause(); vcIdle(); return; }
     }
-    if (!reply.verifying) recorder.beep('done');   // already played at the end-word hit
+    recorder.beep('done');
     ctx.sendLocal(ready || reply.text || '…', items);
     setDraft(''); ctx.saveDraft();
     setVcState('sending', 'sending');
@@ -662,12 +623,7 @@ export function createVoiceControl(ctx) {
 
   return {
     recorder, userSpeaking, announceSwitch, prebuildCommands, cancelWord, commandWord, zhWords, shownWord,
-    /** An app swap: this version lets go of the microphone without closing it (the next one takes it from `kept`) and frees the spotter. */
-    detach() { recorder.detach(); kwsSpotter.unload(); },
     enabled: () => voiceControl,
-    suspended: () => suspended,
-    /** For tests and the debug page: what the device or the transcript would deliver. */
-    hear: {keyword: onKwsHit, commands: runCommands, on: () => { voiceControl = true; }},   // `on`: no microphone in the test page
     sessionOpen: () => !!vc,
     micQuietMs: () => recorder.quietMs(),
     /** A saved "on" re-arms after reload: try at once, else on the first tap anywhere. */
@@ -677,6 +633,6 @@ export function createVoiceControl(ctx) {
     /** The draft was sent by hand: a later timer must not send it again. */
     soundLeftMs: () => recorder.earconLeftMs(),
     closeForManualSend() { if (vc) { clearTimeout(vc.timer); clearTimeout(vc.emptyTimer); vc = null; recorder.setReplyMode(false); log('vc', 'draft sent by hand: voice session closed'); } },
-    debugLine: () => `${suspended ? 'SUSPENDED by pause (command word + resume to continue); ' : ''}on-device start word: setting ${kwsEnabled() ? 'on' : 'OFF'}, ${kwsSpotter.state().status}${kwsSpotter.state().detail ? ' (' + kwsSpotter.state().detail + ')' : ''}`,
+    debugLine: () => `on-device start word: setting ${kwsEnabled() ? 'on' : 'OFF'}, ${kwsSpotter.state().status}${kwsSpotter.state().detail ? ' (' + kwsSpotter.state().detail + ')' : ''}`,
   };
 }
