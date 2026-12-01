@@ -3,7 +3,7 @@
  * Raw PCM through an AudioWorklet avoids MediaRecorder, whose chunks are not independently decodable and which is flaky on iOS.
  * Clips without speech are dropped.
  */
-import {t} from './i18n.mjs?v=d25f49f678';
+import {t} from './i18n.mjs?v=cd95fa38e5';
 const TARGET_HZ = 16000;
 const MAX_CLIP_S = 10;
 const PAUSE_MS = 700;
@@ -275,6 +275,8 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     /** Noisy-room mode: higher level and longer duration needed to start a start-word clip. */
     setBackoff(on) { backoff = on; },
     /** True while an utterance is being recorded (speech since the last clip cut): the user is talking right now. */
+    /** A clip is open and had speech within `ms`: an empty session must not close over it (a pause in a piece is not the end of speech). */
+    spokeWithin: ms => frames.length > 0 && silentMs < ms,
     inUtterance: () => frames.length > 0 && (!pieceMode || silentMs < PIECE_PAUSE_MS),   // a piece stays open through pauses: only recent speech counts
     /** ms since the microphone last heard speech (Infinity when the mic is off): playback starts only after a quiet spell. */
     quietMs: () => (!ctx || (!capturing && !listening)) ? Infinity : performance.now() - lastSpeechAt,

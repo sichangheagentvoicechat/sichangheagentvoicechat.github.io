@@ -1,7 +1,7 @@
 /** DOM builders for messages and agent rows. No state. */
-import {t} from './i18n.mjs?v=d25f49f678';
-import {inlineHtml, extractAttachments, ATT_MARK} from './text.mjs?v=d25f49f678';
-import {parsed} from './model.mjs?v=d25f49f678';
+import {t} from './i18n.mjs?v=cd95fa38e5';
+import {inlineHtml, extractAttachments, ATT_MARK} from './text.mjs?v=cd95fa38e5';
+import {parsed} from './model.mjs?v=cd95fa38e5';
 
 const el = (tag, className, html) => { const e = document.createElement(tag); if (className) e.className = className; if (html !== undefined) e.innerHTML = html; return e; };
 const textEl = (tag, className, text) => { const e = el(tag, className); e.textContent = text; return e; };

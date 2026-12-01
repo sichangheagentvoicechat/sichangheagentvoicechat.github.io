@@ -3,18 +3,19 @@
  * end word sends, cancel word discards. Owns the microphone (recorder), the on-device keyword spotter and the switch question.
  * Everything it does to playback, the feed or the composer goes through `ctx`.
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d25f49f678';
-import {createKeywordSpotter} from './kws.mjs?v=d25f49f678';
-import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=d25f49f678';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=d25f49f678';
-import {itemsOf} from './model.mjs?v=d25f49f678';
-import {$, toast} from './chrome.mjs?v=d25f49f678';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=cd95fa38e5';
+import {createKeywordSpotter} from './kws.mjs?v=cd95fa38e5';
+import {assembleReply, looksLikeClippedEndWord, soundsLike, removeControlWords, DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, canonZh, hasHan, ROLE_TOKEN, ZH_DEFAULTS} from './text.mjs?v=cd95fa38e5';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=cd95fa38e5';
+import {itemsOf} from './model.mjs?v=cd95fa38e5';
+import {$, toast} from './chrome.mjs?v=cd95fa38e5';
 import {normalize, rankTopics, clearWinner, commandPhrases, afterStartWord as afterStart, stripResumePhrase as stripResume, isCommandWord as isCmd, isCancel, hasCancelWord as hasCancel, endsWithCancel as endsCancel,
-  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=d25f49f678';
+  navCommand, choiceAnswer, zhCommandsToEn, ZH_COMMAND_PROMPT, NEGATIVE_RE, SWITCH_BACK_RE, NEXT_AGENT_RE, SEND_LOG_RE, RESUME_DEFAULT, START_DEFAULT, CMD_DEFAULT, CANCEL_WORD_DEFAULT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=cd95fa38e5';
 
 const RESUME_SILENCE_MS = 1000;   // plus the recorder's 0.7 s end-of-utterance silence: about 1.7 s of quiet after the phrase
 const FOLLOW_UP_GRACE_MS = 6000;
 const EMPTY_SESSION_MS = 8000;
+const EMPTY_HOLD_PAUSE_MS = 3000;   // a clip with speech this recent holds an empty session open
 const COMMAND_SILENCE_MS = 8000;
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7};
 // 🧑 "play beats once in a while. Maybe every five second ... a double beat. That is low" / "only ... when the user is silent, ... indicating that they are still in either input or command mode"
@@ -353,7 +354,8 @@ export function createVoiceControl(ctx) {
   /** A transcript with no session open: it opens one only after the start word (or the command word, or right after a send). */
   function onStandbyTranscript(heard, r, graceReopen = false) {
     // With server keyword spotting on (r.kws is a list): it must have heard ATTENTION, and Whisper must confirm the standalone word.
-    if (graceReopen && afterStartWord(heard) === null && !isCommandWord(normalize(heard).split(' ')[0] ?? '')) { noteStartResult(true); openSession(heard.trim()); return; }
+    // the clip right after an empty session closed is the reply, with or without a leading start word (2026-11-30: "Attention. My email inbox ..." was rejected because the server spotter missed the word)
+    if (graceReopen && !isCommandWord(normalize(heard).split(' ')[0] ?? '')) { noteStartResult(true); openSession((afterStartWord(heard) ?? heard).trim()); return; }
     const kwsOn = Array.isArray(r.kws) && startWord() === 'attention' && Date.now() - lastReplyEndMs >= FOLLOW_UP_GRACE_MS;   // the server spots "attention" only; a follow-up right after a send needs no start word
     const commandFirst = isCommandWord(normalize(heard).split(' ')[0] ?? '');   // "potato next two": the command word alone starts command mode
     if (kwsOn && !commandFirst && !r.kws.includes('ATTENTION')) { noteStartResult(false); log('vc', `ignored: "${heard}" (keyword spotter did not hear the start word)`); standby(); return; }
@@ -566,7 +568,8 @@ export function createVoiceControl(ctx) {
     if (!vc || vc.text.trim()) return;
     // 🧑 2026-11-23 "I was in input mode. Said something. And then, when I said the end word, everything got dropped": `utterancePending` lapses 6 s after speech starts, so a
     // sentence over 8 s that began with the start word was cut off as an 'empty' session and its transcript then rejected. The microphone's own view of speech, and a clip still being transcribed, now also hold it open.
-    if (utterancePending || recorder.inUtterance() || clipsInFlight) { vc.emptyTimer = setTimeout(closeEmptySession, 2000); return; }   // still talking (the clip's transcript is not back yet): never close mid-speech
+    // 🧑 2026-11-30 "my first input was cut cut off randomly, and then, the first half was thrown out": a 0.7 s pause in an open clip closed the session mid-sentence
+    if (utterancePending || recorder.inUtterance() || recorder.spokeWithin(EMPTY_HOLD_PAUSE_MS) || clipsInFlight) { vc.emptyTimer = setTimeout(closeEmptySession, 2000); return; }   // still talking (the clip's transcript is not back yet): never close mid-speech
     if (untranscribed()) { sendVoiceReplyNow('clips could not be transcribed here'); return; }   // offline: the audio is sent and transcribed by the server later
     log('vc', 'empty session timed out: resuming'); emptyClosedAt = Date.now();
     vc = null; recorder.setReplyMode(false); recorder.beep('empty');
