@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=f74ca4fc63';
-import {createLatency} from './latency.mjs?v=f74ca4fc63';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=f74ca4fc63';
-import {createVoice} from './voice.mjs?v=f74ca4fc63';
-import {createPlayer} from './player.mjs?v=f74ca4fc63';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=f74ca4fc63';
-import {createModel, parsed, itemsOf} from './model.mjs?v=f74ca4fc63';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=f74ca4fc63';
-import {store} from './store.mjs?v=f74ca4fc63';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=f74ca4fc63';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=f74ca4fc63';
-import {createReads} from './reads.mjs?v=f74ca4fc63';
-import {createVoiceControl} from './voicecontrol.mjs?v=f74ca4fc63';
-import {createDictation} from './dictation.mjs?v=f74ca4fc63';
-import {rankTopics, similarText} from './grammar.mjs?v=f74ca4fc63';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=f74ca4fc63';
+import {createLog} from './log.mjs?v=fd7d4e8374';
+import {createLatency} from './latency.mjs?v=fd7d4e8374';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=fd7d4e8374';
+import {createVoice} from './voice.mjs?v=fd7d4e8374';
+import {createPlayer} from './player.mjs?v=fd7d4e8374';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=fd7d4e8374';
+import {createModel, parsed, itemsOf} from './model.mjs?v=fd7d4e8374';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=fd7d4e8374';
+import {store} from './store.mjs?v=fd7d4e8374';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=fd7d4e8374';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=fd7d4e8374';
+import {createReads} from './reads.mjs?v=fd7d4e8374';
+import {createVoiceControl} from './voicecontrol.mjs?v=fd7d4e8374';
+import {createDictation} from './dictation.mjs?v=fd7d4e8374';
+import {rankTopics, similarText} from './grammar.mjs?v=fd7d4e8374';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=fd7d4e8374';
 
-const BUILD = 'v2.0-f74ca4fc63';
+const BUILD = 'v2.0-fd7d4e8374';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -798,14 +798,12 @@ function closePicker() { if (docked()) { if (wasDocked) openPicker(); } else $('
 function applyDock() {
   const d = docked();
   document.documentElement.classList.toggle('side', d);
-  $('side-toggle').setAttribute('aria-pressed', String(sideOn));
   if (d === wasDocked) return;
   wasDocked = d;
   if ($('picker').open) $('picker').close();
   if (d) { document.documentElement.classList.remove('picker-open'); $('search').value = ''; openPicker(); }
 }
 function setSide(on) { sideOn = on; store.set('voice2-side', on); applyDock(); }
-$('side-toggle').onclick = () => setSide(!sideOn);
 $('side-close').onclick = () => { if (docked()) setSide(false); else $('picker').close(); };
 sideMq.addEventListener('change', applyDock);
 
@@ -1072,7 +1070,10 @@ $('picker').addEventListener('touchmove', e => { if (!e.target.closest('#topics'
 $('picker').addEventListener('click', e => { if (e.target === $('picker') && !docked()) $('picker').close(); });
 window.visualViewport?.addEventListener('scroll', () => { if ($('picker').open && visualViewport.offsetTop) scrollTo(0, 0); });
 // Enter in the search box closes the dialog and focus returns to the button, whose key-up would reopen it: ignore that click.
-$('agent').onclick = $('find').onclick = () => { if (Date.now() - pickerClosedMs < 400) return; $('search').value = ''; openPicker(); };
+$('agent').onclick = $('find').onclick = () => {
+  if (sideMq.matches) { if (!sideOn) setSide(true); $('search').value = ''; openPicker(); $('search').focus(); return; }   // wide: the chip (and find) open the sidebar, never the modal
+  if (Date.now() - pickerClosedMs < 400) return; $('search').value = ''; openPicker();
+};
 $('search').oninput = openPicker;
 applyDock();
 $('search').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const first = rank($('search').value)[0]; if (first) switchTopic(first.t.name); } };
@@ -1105,8 +1106,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=f74ca4fc63'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=f74ca4fc63'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=fd7d4e8374'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=fd7d4e8374'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
