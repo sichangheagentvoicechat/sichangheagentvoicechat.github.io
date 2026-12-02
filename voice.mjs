@@ -1,6 +1,6 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=fd7d4e8374';
+import {t} from './i18n.mjs?v=b8a0f237bc';
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;
 const PREPARED_TTL_MS = 6 * 3600000;
