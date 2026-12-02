@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=688ad6c9e4';
-import {createLatency} from './latency.mjs?v=688ad6c9e4';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=688ad6c9e4';
-import {createVoice} from './voice.mjs?v=688ad6c9e4';
-import {createPlayer} from './player.mjs?v=688ad6c9e4';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=688ad6c9e4';
-import {createModel, parsed, itemsOf} from './model.mjs?v=688ad6c9e4';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=688ad6c9e4';
-import {store} from './store.mjs?v=688ad6c9e4';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=688ad6c9e4';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=688ad6c9e4';
-import {createReads} from './reads.mjs?v=688ad6c9e4';
-import {createVoiceControl} from './voicecontrol.mjs?v=688ad6c9e4';
-import {createDictation} from './dictation.mjs?v=688ad6c9e4';
-import {rankTopics, similarText} from './grammar.mjs?v=688ad6c9e4';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=688ad6c9e4';
+import {createLog} from './log.mjs?v=6c0b60ed15';
+import {createLatency} from './latency.mjs?v=6c0b60ed15';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=6c0b60ed15';
+import {createVoice} from './voice.mjs?v=6c0b60ed15';
+import {createPlayer} from './player.mjs?v=6c0b60ed15';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=6c0b60ed15';
+import {createModel, parsed, itemsOf} from './model.mjs?v=6c0b60ed15';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=6c0b60ed15';
+import {store} from './store.mjs?v=6c0b60ed15';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=6c0b60ed15';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=6c0b60ed15';
+import {createReads} from './reads.mjs?v=6c0b60ed15';
+import {createVoiceControl} from './voicecontrol.mjs?v=6c0b60ed15';
+import {createDictation} from './dictation.mjs?v=6c0b60ed15';
+import {rankTopics, similarText} from './grammar.mjs?v=6c0b60ed15';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=6c0b60ed15';
 
-const BUILD = 'v2.0-688ad6c9e4';
+const BUILD = 'v2.0-6c0b60ed15';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -608,8 +608,7 @@ function jump(direction, whole = false, noRestart = false, defer = false) {
 
 // ---- waiting and interruptions: the user always knows whether audio is coming ----
 let lastInterruptMs = 0, waitingSinceMs = 0, lastPlayTapMs = 0, lastErrorTapMs = 0;
-const WAITING_SOUND_AFTER_MS = 5000;   // the soft tick of the iOS fallback
-const LOADING_SOUND_AFTER_MS = 150;    // loading that ends sooner is silent; otherwise the waiting sound starts now (it used to wait for WAITING_SOUND_AFTER_MS)
+const WAITING_SOUND_AFTER_MS = 5000;
 /** Playback stopped unexpectedly (load error, stall, play rejected): one distinct falling tone, at most every 20 s. */
 function interrupted(reason) {
   log('audio', `interrupted: ${reason}`);
@@ -618,7 +617,7 @@ function interrupted(reason) {
   player.earcon(EARCON_NOTES.interrupted, EARCON_NOTE_S);
 }
 let ambientStops = 0, lastWaitTickMs = 0, lastStatus = 'idle';
-/** Every second: is the user waiting for audio (loading or retrying, queue not empty)? The 50 ms interval below starts the soft waiting sound after 150 ms; it stops when audio plays or the wait ends. */
+/** Every second: is the user waiting for audio (loading or retrying, queue not empty)? After 5 s, a soft ambient pad fades in; it fades out when audio plays or the wait ends. */
 setInterval(() => {
   const {status} = player.position(), wanted = status === 'loading' || status === 'error' || status === 'blocked' || (status === 'paused' && !userHold && !zulip.isOnline());
   const waiting = wanted && !vctl.sessionOpen() && !dictation.active();
@@ -630,14 +629,8 @@ setInterval(() => {
   if (player.ambientKeep()) { ambientStops++; log('audio', 'waiting sound had stopped by itself: restarted'); }
   // 🧑 "I have no idea whether it just got stuck or it's finished": iOS kept stopping the pad every second (silent). Then a soft tick every 2 s says "still loading".
   if (ambientStops >= 2 && Date.now() - waitingSinceMs >= WAITING_SOUND_AFTER_MS && Date.now() - lastWaitTickMs >= 2000) { lastWaitTickMs = Date.now(); player.earcon(EARCON_NOTES.tick, EARCON_NOTE_S); }
+  if (Date.now() - waitingSinceMs >= WAITING_SOUND_AFTER_MS && !player.ambientOn()) { log('audio', `waiting sound on (${status} for ${Math.round((Date.now() - waitingSinceMs) / 1000)} s)`); player.ambient(true); }
 }, 1000);
-/** Every 50 ms: the waiting sound starts once the wait passes 150 ms and stops the moment it ends. */
-setInterval(() => {
-  const {status} = player.position(), wanted = status === 'loading' || status === 'error' || status === 'blocked' || (status === 'paused' && !userHold && !zulip.isOnline());
-  if (!wanted || vctl.sessionOpen() || dictation.active()) { if (player.ambientOn()) { log('audio', 'waiting sound off'); player.ambient(false); } return; }
-  waitingSinceMs ||= Date.now();
-  if (Date.now() - waitingSinceMs >= LOADING_SOUND_AFTER_MS && !player.ambientOn()) { log('audio', `waiting sound on (${status} for ${Date.now() - waitingSinceMs} ms)`); player.ambient(true); }
-}, 50);
 
 function togglePlay() {
   const {status} = player.position(), resumePaused = pausedAcrossSwap();
@@ -1114,8 +1107,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=688ad6c9e4'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=688ad6c9e4'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=6c0b60ed15'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=6c0b60ed15'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

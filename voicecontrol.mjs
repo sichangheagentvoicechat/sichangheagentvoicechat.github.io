@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=688ad6c9e4';
-import {createKeywordSpotter} from './kws.mjs?v=688ad6c9e4';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=688ad6c9e4';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=688ad6c9e4';
-import {itemsOf} from './model.mjs?v=688ad6c9e4';
-import {$, toast} from './chrome.mjs?v=688ad6c9e4';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=688ad6c9e4';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=688ad6c9e4';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=6c0b60ed15';
+import {createKeywordSpotter} from './kws.mjs?v=6c0b60ed15';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=6c0b60ed15';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=6c0b60ed15';
+import {itemsOf} from './model.mjs?v=6c0b60ed15';
+import {$, toast} from './chrome.mjs?v=6c0b60ed15';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=6c0b60ed15';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=6c0b60ed15';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
