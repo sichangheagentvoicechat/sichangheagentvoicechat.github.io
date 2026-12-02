@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=9569771907';
-import {createLatency} from './latency.mjs?v=9569771907';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=9569771907';
-import {createVoice} from './voice.mjs?v=9569771907';
-import {createPlayer} from './player.mjs?v=9569771907';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=9569771907';
-import {createModel, parsed, itemsOf} from './model.mjs?v=9569771907';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=9569771907';
-import {store} from './store.mjs?v=9569771907';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=9569771907';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=9569771907';
-import {createReads} from './reads.mjs?v=9569771907';
-import {createVoiceControl} from './voicecontrol.mjs?v=9569771907';
-import {createDictation} from './dictation.mjs?v=9569771907';
-import {rankTopics, similarText} from './grammar.mjs?v=9569771907';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=9569771907';
+import {createLog} from './log.mjs?v=277815e82b';
+import {createLatency} from './latency.mjs?v=277815e82b';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=277815e82b';
+import {createVoice} from './voice.mjs?v=277815e82b';
+import {createPlayer} from './player.mjs?v=277815e82b';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=277815e82b';
+import {createModel, parsed, itemsOf} from './model.mjs?v=277815e82b';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=277815e82b';
+import {store} from './store.mjs?v=277815e82b';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=277815e82b';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=277815e82b';
+import {createReads} from './reads.mjs?v=277815e82b';
+import {createVoiceControl} from './voicecontrol.mjs?v=277815e82b';
+import {createDictation} from './dictation.mjs?v=277815e82b';
+import {rankTopics, similarText} from './grammar.mjs?v=277815e82b';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=277815e82b';
 
-const BUILD = 'v2.0-9569771907';
+const BUILD = 'v2.0-277815e82b';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -92,6 +92,7 @@ const player = createPlayer({core, kept,
   log, voice, mayPlay: () => !vctl.sessionOpen() && !dictation.active() && (tapForce || midMessage || !vctl.userSpeaking()),   // 🧑 "it randomly stops in the middle of agent playback": background speech never holds the next chunk of a message already being read, only the start of a new one   // a play tap overrides 'you are talking' (background speech kept the player held: 🧑 2026-11-29 log), never an open input session budgetTight: () => !!zulip.rateLimitedForMs() || zulip.lowBudget() || zulip.callsLastMinute() > 30,
   onItemStart(item) { userHold = false; midMessage = !item.last; log('audio', `start ${item.key}`); lat.finish('play:' + item.msgId, 'ready+playing'); if (burst?.pending) return; store.set('voice2-pos', {topic: current, msgId: item.msgId, idx: item.idx}); store.set('voice2-last', {topic: current, msgId: item.msgId, idx: item.idx}); if (after(item, watermark())) store.set(wmKey(current), {msgId: item.msgId, idx: item.idx}); pausedItem = {topic: current, msgId: item.msgId, idx: item.idx}; const before = model.unreadAgentMessages(current).filter(m => m.id < item.msgId).map(m => m.id); if (before.length) markRead(before); nowMsgId = item.msgId; nowIdx = item.idx; highlight(); if (follow) scrollToNow(); updateJump(); setMediaSession(item); },
   onItemEnd(item) {
+    if (!item) return;   // 🧑 2026-12-02 "TypeError: undefined is not an object (evaluating 'item.last')": the queue was replaced before the end of the old one was reported
     if (item.last) midMessage = false;
     if (!item.last) { if (burst) log('read', `chunk ${item.key} ended mid-skip (not last)`); return; }
     store.set('voice2-pos', null); if (pausedItem?.msgId === item.msgId) pausedItem = null;
@@ -667,6 +668,9 @@ function togglePlay() {
 let lastTransport = {status: 'idle'};
 function renderTransport({status, error}) {
   lastTransport = {status, error};
+  // 🧑 2026-12-02 "playback replayed the end of a message three times" (log 18:38:59): the queue ran out (the last chunk is not reported ended until after this) and the core's pending resume found that chunk as the
+  // paused one and played it again. A finished or stopped queue has nothing paused: only status 'paused' does.
+  if (status === 'idle' && lastStatus !== 'paused') pausedItem = null;
   if (status === 'idle' && lastStatus === 'playing' && !vctl.userSpeaking() && !dictation.active()) { log('audio', 'queue finished: end sound'); player.earcon([587, 440], EARCON_NOTE_S); }   // 🧑 "no idea whether it just got stuck or it's finished"
   if (status !== lastStatus) vctl.playback(status);
   lastStatus = status;
@@ -1117,8 +1121,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=9569771907'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=9569771907'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=277815e82b'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=277815e82b'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1329,7 +1333,7 @@ if (handoff) {
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${pausedItem ? `; paused at ${pausedItem.msgId}:${pausedItem.idx}` : ''}`);
 }
-window.__voice = {model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current};
+window.__voice = {resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current};
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
   const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !userHold;
