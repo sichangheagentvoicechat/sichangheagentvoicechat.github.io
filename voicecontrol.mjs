@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=6c0b60ed15';
-import {createKeywordSpotter} from './kws.mjs?v=6c0b60ed15';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=6c0b60ed15';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=6c0b60ed15';
-import {itemsOf} from './model.mjs?v=6c0b60ed15';
-import {$, toast} from './chrome.mjs?v=6c0b60ed15';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=6c0b60ed15';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=6c0b60ed15';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=5a89b556d8';
+import {createKeywordSpotter} from './kws.mjs?v=5a89b556d8';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=5a89b556d8';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=5a89b556d8';
+import {itemsOf} from './model.mjs?v=5a89b556d8';
+import {$, toast} from './chrome.mjs?v=5a89b556d8';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=5a89b556d8';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=5a89b556d8';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -131,14 +131,13 @@ export function createVoiceControl(ctx) {
       case 'playing': return tr('say.playing');
       case 'sending_log': return tr('say.sendingLog');
       case 'log_failed': return tr('say.logFailed');
-      case 'now_on': return tr('say.nowOn', {name: args[0]});
       case 'nav': return navWord({dir: Number(args[0]), count: Number(args[1]), whole: args[2] === '1', unread: args[3] === '1', restart: args[4] === '1'});
       case 'many': return args.map(promptText).join(tr('sep'));
       default: return '';
     }
   }
   /** One sound at a time (the core serializes them); the microphone ignores speech while it plays, a keyword still interrupts it. */
-  function playSound({id, earcon, say: prompt}) {
+  function playSound({id, earcon, say: prompt, announce}) {
     currentSound = id;
     const done = ms => setTimeout(() => { if (currentSound === id) { currentSound = null; vs(TAG.soundDone, '', id); } }, ms);
     if (earcon) {
@@ -146,7 +145,7 @@ export function createVoiceControl(ctx) {
       if (kind === 'pulseInput' || kind === 'pulseCommand') showModeBanner(true);
       recorder.beep(kind); done(notes.length * EARCON_NOTE_S * 1000 + 150); return;
     }
-    const text = promptText(prompt);
+    const text = announce ? tr('say.nowOn', {name: announce}) : promptText(prompt);
     if (!text) { done(0); return; }
     recorder.muteFor(2500 + text.length * 70, true);
     player.say(text).then(ms => { recorder.muteFor(ms || 0, true); done((ms || 0) + 150); }, () => done(0));
