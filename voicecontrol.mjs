@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=e8a821315f';
-import {createKeywordSpotter} from './kws.mjs?v=e8a821315f';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=e8a821315f';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=e8a821315f';
-import {itemsOf} from './model.mjs?v=e8a821315f';
-import {$, toast} from './chrome.mjs?v=e8a821315f';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=e8a821315f';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=e8a821315f';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=573469a7bf';
+import {createKeywordSpotter} from './kws.mjs?v=573469a7bf';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=573469a7bf';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=573469a7bf';
+import {itemsOf} from './model.mjs?v=573469a7bf';
+import {$, toast} from './chrome.mjs?v=573469a7bf';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=573469a7bf';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=573469a7bf';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -137,9 +137,16 @@ export function createVoiceControl(ctx) {
     }
   }
   /** One sound at a time (the core serializes them); the microphone ignores speech while it plays, a keyword still interrupts it. */
-  function playSound({id, earcon, say: prompt, announce}) {
+  function playSound({id, earcon, say: prompt, announce, urgent}) {
     currentSound = id;
     const done = ms => setTimeout(() => { if (currentSound === id) { currentSound = null; vs(TAG.soundDone, '', id); } }, ms);
+    if (urgent) {   // 🧑 2026-12-02 "the urgent notice plays over my own speech": the core releases it only in standby while the human is silent; this only plays it (three high beeps, then the topic when voice control is on)
+      const beeps = EARCON_NOTES.limited.length * EARCON_NOTE_S * 1000;
+      player.earcon(EARCON_NOTES.limited, EARCON_NOTE_S);
+      if (!urgent.speak) { done(beeps + 700); return; }
+      setTimeout(() => { if (currentSound !== id) return; recorder.muteFor(2500, true); player.say(tr('urgent.say', {topic: readable(urgent.topic)})).then(ms => { recorder.muteFor(ms || 0, true); done((ms || 0) + 150); }, () => done(0)); }, beeps + 700);
+      return;
+    }
     if (earcon) {
       const kind = EARCON_KIND[earcon], notes = EARCON_NOTES[kind] ?? EARCON_NOTES.tick;
       if (kind === 'pulseInput' || kind === 'pulseCommand') showModeBanner(true);
@@ -331,8 +338,10 @@ export function createVoiceControl(ctx) {
     enabled: () => voiceControl,
     suspended,
     /** For tests and the debug page: what the device or the transcript would deliver. */
-    hear: {keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { voiceControl = true; vs(TAG.voiceOn, '', 1); }},
+    hear: {keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { voiceControl = true; vs(TAG.voiceOn, '', 1); }, onset: utt => vs(TAG.onset, '', utt), failed: utt => vs(TAG.failed, '', utt)},
     sessionOpen,
+    /** An urgent message arrived in `topic`: the core says when it may be heard. */
+    urgent: topic => vs(TAG.urgent, topic),
     /** For a live swap: the input session or command mode open now. */
     snapshot: () => ({session: sessionOpen(), command: !!(bits() & STATE.command)}),
     /** The next version reopens what was open: the core is new, so the keyword that opens it is replayed (the draft is read back from the store). */
