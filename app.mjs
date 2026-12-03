@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=573469a7bf';
-import {createLatency} from './latency.mjs?v=573469a7bf';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=573469a7bf';
-import {createVoice} from './voice.mjs?v=573469a7bf';
-import {createPlayer} from './player.mjs?v=573469a7bf';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=573469a7bf';
-import {createModel, parsed, itemsOf} from './model.mjs?v=573469a7bf';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=573469a7bf';
-import {store} from './store.mjs?v=573469a7bf';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=573469a7bf';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=573469a7bf';
-import {createReads} from './reads.mjs?v=573469a7bf';
-import {createVoiceControl} from './voicecontrol.mjs?v=573469a7bf';
-import {createDictation} from './dictation.mjs?v=573469a7bf';
-import {rankTopics, similarText} from './grammar.mjs?v=573469a7bf';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=573469a7bf';
+import {createLog} from './log.mjs?v=7c82eb3789';
+import {createLatency} from './latency.mjs?v=7c82eb3789';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=7c82eb3789';
+import {createVoice} from './voice.mjs?v=7c82eb3789';
+import {createPlayer} from './player.mjs?v=7c82eb3789';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=7c82eb3789';
+import {createModel, parsed, itemsOf} from './model.mjs?v=7c82eb3789';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=7c82eb3789';
+import {store} from './store.mjs?v=7c82eb3789';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=7c82eb3789';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=7c82eb3789';
+import {createReads} from './reads.mjs?v=7c82eb3789';
+import {createVoiceControl} from './voicecontrol.mjs?v=7c82eb3789';
+import {createDictation} from './dictation.mjs?v=7c82eb3789';
+import {rankTopics, similarText} from './grammar.mjs?v=7c82eb3789';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=7c82eb3789';
 
-const BUILD = 'v2.0-573469a7bf';
+const BUILD = 'v2.0-7c82eb3789';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -101,8 +101,9 @@ const player = createPlayer({core, kept,
     log('read', `message ${item.msgId} finished${wasUnread ? '' : ' (was already read)'}`);
     markRead([item.msgId]);
     if (pendingSwitch?.msgId === item.msgId) runSwitch();
+    runUrgentNotice();
   },
-  onIdle() { store.set('voice2-pos', null); nowMsgId = null; highlight(); $('jump').hidden = true; if (pendingSwitch && (pendingSwitch.msgId === null || model.find(pendingSwitch.msgId)?.flags?.includes('read'))) runSwitch(); else if (pendingSwitch) pendingSwitch = null; /* an unplayed message's directive does not fire */ maybeAutoplay(); },
+  onIdle() { runUrgentNotice(); store.set('voice2-pos', null); nowMsgId = null; highlight(); $('jump').hidden = true; if (pendingSwitch && (pendingSwitch.msgId === null || model.find(pendingSwitch.msgId)?.flags?.includes('read'))) runSwitch(); else if (pendingSwitch) pendingSwitch = null; /* an unplayed message's directive does not fire */ maybeAutoplay(); },
   onStatus: renderTransport, onInterrupt: reason => interrupted(reason),
 });
 player.setRate(rate);
@@ -360,7 +361,19 @@ function showUrgent(m) {
   log('app', `urgent message in ${m.subject}: pop-up shown`);
   // 🧑 2026-11-30 "It overlaps with whatever that it's playing. What should happen is that it should wait until the current thing stops playing": a message being read finishes first (onItemEnd / onIdle run it)
   try { if (document.visibilityState === 'hidden' && globalThis.Notification?.permission === 'granted') new Notification(t('urgent.notify', {topic}), {body: text, tag: 'urgent-' + m.subject}); } catch { /* not supported */ }
-  vctl.urgent(topic);   // the core releases the beeps and the spoken topic when the human is neither speaking nor in a session
+  urgentNotice = () => announceUrgent(topic);
+  if (!midMessage || player.position().status !== 'playing') runUrgentNotice();
+}
+let urgentNotice = null;
+function runUrgentNotice() { const f = urgentNotice; urgentNotice = null; f?.(); }
+function announceUrgent(topic) {
+  if (vctl.sessionOpen() || dictation.active() || vctl.suspended()) return;
+  const was = ['playing', 'loading'].includes(player.position().status); if (was) player.pause();
+  player.earcon(EARCON_NOTES.limited, EARCON_NOTE_S);   // three high beeps
+  // 🧑 "in voice control mode, there's no way to know there is a notification, and who that notification is from": say it (the reading pauses for it)
+  const resume = () => { if (was && !userHold) player.resume(); };
+  if (vctl.enabled()) setTimeout(() => { if (!vctl.sessionOpen() && !dictation.active()) player.say(t('urgent.say', {topic: topic.replace(/_/g, ' ')})).then(resume); else resume(); }, 700);
+  else setTimeout(resume, 700);
 }
 const hideUrgent = () => { $('urgent').hidden = true; urgentTopic = null; };
 $('urgent').onclick = e => { if (e.target.closest('#urgent-close')) { hideUrgent(); return; } const to = urgentTopic; hideUrgent(); if (to) switchTopic(to, true); };
@@ -1108,8 +1121,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=573469a7bf'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=573469a7bf'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=7c82eb3789'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=7c82eb3789'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
