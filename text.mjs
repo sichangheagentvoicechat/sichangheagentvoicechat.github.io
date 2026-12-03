@@ -1,5 +1,5 @@
 /** Pure text logic shared by the browser client and `relay-worker.mjs` (so both chunk a message identically). */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=0a26b3ec34';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=8e6d9ef08d';
 
 const MAX_CHUNK_CHARS = 240;
 const MAX_TTS_CHARS = 1800;
@@ -7,12 +7,9 @@ const MAX_TTS_CHARS = 1800;
 export const PARAGRAPH_END = '\u2029';
 const MAX_CHUNKS_PER_MESSAGE = 20;
 
-/** The sentences of `text`, each with its trailing spaces. "63.7", "v2.0" and "vs. " are not sentence ends. */
 export function splitSentences(text) {
-  const parts = typeof Intl.Segmenter === 'function'
-    ? [...new Intl.Segmenter(undefined, {granularity: 'sentence'}).segment(text)].map(part => part.segment)
-    : text.match(/[\s\S]*?[.!?]+(?:\s+|$)|[\s\S]+$/g) || [text];
-  return parts.reduce((out, part) => { /\bvs\.\s*$/.test(out.at(-1) ?? '') ? out[out.length - 1] += part : out.push(part); return out; }, []);
+  if (typeof Intl.Segmenter === 'function') return [...new Intl.Segmenter(undefined, {granularity: 'sentence'}).segment(text)].map(part => part.segment);
+  return text.match(/[^.!?]+[.!?]*(?:\s+|$)|[.!?]+/g) || [text];
 }
 
 /**
