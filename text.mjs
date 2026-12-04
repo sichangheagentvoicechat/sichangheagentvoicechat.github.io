@@ -1,5 +1,5 @@
 /** Pure text logic shared by the browser client and `relay-worker.mjs` (so both chunk a message identically). */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=5ac0f15934';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=c7aa55020e';
 
 const MAX_CHUNK_CHARS = 240;
 const MAX_TTS_CHARS = 1800;
@@ -117,7 +117,7 @@ export function speechText(text) {
     .replace(/`([^`]*)`/g, '$1')
     .replace(/(\*\*|__|\*|~~)/g, '')
     .replace(/(\w)_(?=\w)/g, '$1 ')
-    .replace(/^>\s?/, ''))
+    .replace(/^>\s?([\s\S]*)$/, 'quote: $1 unquote'))
     .replace(/\s+/g, ' ')
     .trim();
 }
