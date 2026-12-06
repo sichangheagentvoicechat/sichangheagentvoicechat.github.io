@@ -1,7 +1,7 @@
 /** Manual dictation from the composer's microphone button: clips are transcribed into the draft; "send" goes at once (unfinished clips as audio). */
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=d98acdea3c';
-import {t, getLang} from './i18n.mjs?v=d98acdea3c';
-import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=d98acdea3c';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=3c3d4a234b';
+import {t, getLang} from './i18n.mjs?v=3c3d4a234b';
+import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=3c3d4a234b';
 
 const joinText = (base, parts) => [base.trim(), ...parts].filter(Boolean).join(' ');
 
