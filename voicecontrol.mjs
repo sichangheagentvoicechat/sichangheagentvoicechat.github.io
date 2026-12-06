@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=de047189d0';
-import {createKeywordSpotter} from './kws.mjs?v=de047189d0';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=de047189d0';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=de047189d0';
-import {itemsOf} from './model.mjs?v=de047189d0';
-import {$, toast} from './chrome.mjs?v=de047189d0';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=de047189d0';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=de047189d0';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=460e083f6d';
+import {createKeywordSpotter} from './kws.mjs?v=460e083f6d';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=460e083f6d';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=460e083f6d';
+import {itemsOf} from './model.mjs?v=460e083f6d';
+import {$, toast} from './chrome.mjs?v=460e083f6d';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=460e083f6d';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=460e083f6d';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -70,7 +70,10 @@ export function createVoiceControl(ctx) {
   const setDraft = text => { draft.value = text; ctx.autosize(); };
 
   // ---- the core: events in, actions out ----
+  let dictatingSent = false;
   function vs(tag, text = '', a = 0, b = 0, c = 0, d = 0) {
+    // the core learns of typing or dictation by hand before any other event: an urgent notice arriving between two polls was spoken over it (WebKit, full run)
+    if (tag !== TAG.dictating) { let d = dictatingSent; try { d = !!ctx.dictating(); } catch { /* the app is still starting */ } if (d !== dictatingSent) { dictatingSent = d; vs(TAG.dictating, '', d ? 1 : 0); } }
     const before = bits();
     if (!(before & STATE.session)) base = draft.value;
     for (const act of vcore.step(tag, text, a, b, c, d)) perform(act);
@@ -107,7 +110,7 @@ export function createVoiceControl(ctx) {
       case 'switch_next': ctx.switchNextUnread(); break;
       case 'navigate': ctx.navigate(act.nav); break;
       case 'upload_log': ctx.sendLog('voice command').then(r => { if (!r?.ok) say(promptText({key: 'log_failed', args: []})); }); break;
-      case 'notify': { const t = act.prompt.key === 'ignored' ? tr('vc.ignored', {heard: act.prompt.args[0]}) : act.prompt.key === 'no_conn' ? tr('vc.noConnToast') : ''; if (t) toast(t); break; }
+      case 'notify': { const t = act.prompt.key === 'ignored' ? tr('vc.ignored', {heard: act.prompt.args[0]}) : act.prompt.key === 'unrecognized' ? tr('vc.unrecognizedToast', {heard: act.prompt.args[0]}) : act.prompt.key === 'no_conn' ? tr('vc.noConnToast') : ''; if (t) toast(t); break; }
       case 'start_timer': clearTimeout(timers.get(act.timer)); timers.set(act.timer, setTimeout(() => vs(TAG.timer, '', act.timer), act.ms)); break;
       case 'cancel_timer': clearTimeout(timers.get(act.timer)); break;
       case 'log': log('vc', act.text); if (act.text === 'empty session timed out') emptyClosedAt = Date.now(); break;
@@ -121,7 +124,9 @@ export function createVoiceControl(ctx) {
   function promptText({key, args}) {
     switch (key) {
       case 'no_conn': return tr('say.noConnCmd');
-      case 'unrecognized': return tr('say.unrecognized');
+      case 'did_you_mean': return tr('say.didYouMean', {cmd: readable(args[0])});
+      case 'try_help': return tr('say.tryHelp');
+      case 'help': return args[0];   // the core's text, generated from its command table in the interface language
       case 'not_command': return tr('say.notCommand');
       case 'which': return tr('say.which');
       case 'switch_to': return tr('say.switchTo', {name: readable(args[0])});
@@ -311,7 +316,6 @@ export function createVoiceControl(ctx) {
   vs(TAG.voiceOn, '', voiceControl ? 1 : 0);
   setInterval(() => showModeBanner(), 500);   // hides the bar after MODE_BANNER_MS or when the session ends
   setInterval(() => { if (ctx.dictating() !== dictatingSent) { dictatingSent = ctx.dictating(); vs(TAG.dictating, '', dictatingSent ? 1 : 0); } }, 200);
-  let dictatingSent = false;
 
   // ---- settings sheet ----
   const ROLE_FIELD = {start: 'set-start', command: 'set-cmd', end: 'set-phrase', cancel: 'set-cancel'};
