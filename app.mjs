@@ -1,23 +1,23 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=3c3d4a234b';
-import {createLatency} from './latency.mjs?v=3c3d4a234b';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=3c3d4a234b';
-import {createVoice} from './voice.mjs?v=3c3d4a234b';
-import {createSender} from './vcore.mjs?v=3c3d4a234b';
-import {createPlayer} from './player.mjs?v=3c3d4a234b';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=3c3d4a234b';
-import {createModel, parsed, itemsOf} from './model.mjs?v=3c3d4a234b';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=3c3d4a234b';
-import {store} from './store.mjs?v=3c3d4a234b';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=3c3d4a234b';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=3c3d4a234b';
-import {createReads} from './reads.mjs?v=3c3d4a234b';
-import {createVoiceControl} from './voicecontrol.mjs?v=3c3d4a234b';
-import {createDictation} from './dictation.mjs?v=3c3d4a234b';
-import {rankTopics, similarText} from './grammar.mjs?v=3c3d4a234b';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=3c3d4a234b';
+import {createLog} from './log.mjs?v=d4bc31b083';
+import {createLatency} from './latency.mjs?v=d4bc31b083';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=d4bc31b083';
+import {createVoice} from './voice.mjs?v=d4bc31b083';
+import {createSender} from './vcore.mjs?v=d4bc31b083';
+import {createPlayer} from './player.mjs?v=d4bc31b083';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d4bc31b083';
+import {createModel, parsed, itemsOf} from './model.mjs?v=d4bc31b083';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=d4bc31b083';
+import {store} from './store.mjs?v=d4bc31b083';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=d4bc31b083';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=d4bc31b083';
+import {createReads} from './reads.mjs?v=d4bc31b083';
+import {createVoiceControl} from './voicecontrol.mjs?v=d4bc31b083';
+import {createDictation} from './dictation.mjs?v=d4bc31b083';
+import {rankTopics, similarText} from './grammar.mjs?v=d4bc31b083';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=d4bc31b083';
 
-const BUILD = 'v2.0-3c3d4a234b';
+const BUILD = 'v2.0-d4bc31b083';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -715,14 +715,14 @@ function switchTopic(topic, confirmed = false) {
   if (topic === urgentTopic) hideUrgent();
   // 🧑 "make the urgent channels just redirect the human to the real channels": an urgent-channel thread opens the agent's AMH thread of the same
   // name, and its urgent notices count as read
-  { const m = /^urgent · (.+)$/.exec(topic ?? '');
-    if (m && model.allTopics().some(t => t.name === m[1])) {
+  { const real = topic && vctl.redirect(topic);
+    if (real) {
       // 🧑 "correctly mark that redirection as already being read, which would make it so that it does not redirect again": every message of the urgent thread, on the server too
       const notices = model.unreadBefore(topic, Number.MAX_SAFE_INTEGER);
       if (notices.length) markRead(notices);
       zulip.call('POST', 'messages/flags/narrow', {anchor: 'newest', num_before: 1000, num_after: 0, narrow: topicQuery(topic), op: 'add', flag: 'read'});
-      log('app', `urgent thread ${topic}: redirected to ${m[1]}`);
-      topic = m[1];
+      log('app', `urgent thread ${topic}: redirected to ${real}`);
+      topic = real;
     } }
   switchedTo = autoplay ? topic : null;
   lastSwitchMs = Date.now();
@@ -1118,8 +1118,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=3c3d4a234b'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=3c3d4a234b'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=d4bc31b083'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=d4bc31b083'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
