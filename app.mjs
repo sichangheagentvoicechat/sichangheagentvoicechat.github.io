@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=d61a222ccf';
-import {createLatency} from './latency.mjs?v=d61a222ccf';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=d61a222ccf';
-import {createVoice} from './voice.mjs?v=d61a222ccf';
-import {createSender} from './vcore.mjs?v=d61a222ccf';
-import {createPlayer} from './player.mjs?v=d61a222ccf';
-import {createModel, parsed, itemsOf} from './model.mjs?v=d61a222ccf';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=d61a222ccf';
-import {store} from './store.mjs?v=d61a222ccf';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=d61a222ccf';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=d61a222ccf';
-import {createReads} from './reads.mjs?v=d61a222ccf';
-import {createVoiceControl} from './voicecontrol.mjs?v=d61a222ccf';
-import {createDictation} from './dictation.mjs?v=d61a222ccf';
-import {rankTopics, similarText} from './grammar.mjs?v=d61a222ccf';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=d61a222ccf';
+import {createLog} from './log.mjs?v=d3d08ebcca';
+import {createLatency} from './latency.mjs?v=d3d08ebcca';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=d3d08ebcca';
+import {createVoice} from './voice.mjs?v=d3d08ebcca';
+import {createSender} from './vcore.mjs?v=d3d08ebcca';
+import {createPlayer} from './player.mjs?v=d3d08ebcca';
+import {createModel, parsed, itemsOf} from './model.mjs?v=d3d08ebcca';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=d3d08ebcca';
+import {store} from './store.mjs?v=d3d08ebcca';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=d3d08ebcca';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=d3d08ebcca';
+import {createReads} from './reads.mjs?v=d3d08ebcca';
+import {createVoiceControl} from './voicecontrol.mjs?v=d3d08ebcca';
+import {createDictation} from './dictation.mjs?v=d3d08ebcca';
+import {rankTopics, similarText} from './grammar.mjs?v=d3d08ebcca';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=d3d08ebcca';
 
-const BUILD = 'v2.0-d61a222ccf';
+const BUILD = 'v2.0-d3d08ebcca';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -661,10 +661,11 @@ function renderTransport({status, error}) {
   lastTransport = {status, error};
   // 🧑 2026-12-02 "playback replayed the end of a message three times" (log 18:38:59): the queue ran out (the last chunk is not reported ended until after this) and the core's pending resume found that chunk as the
   // paused one and played it again. A finished or stopped queue has nothing paused: only status 'paused' does.
-  if (status === 'idle' && lastStatus !== 'paused') pausedItem = null;
-  if (status === 'idle' && lastStatus === 'playing' && !vctl.userSpeaking() && !dictation.active()) { log('audio', 'queue finished: end sound'); vctl.cue('nothing'); }   // 🧑 "no idea whether it just got stuck or it's finished"
-  if (status !== lastStatus) vctl.playback(status);
-  lastStatus = status;
+  const prevStatus = lastStatus;
+  lastStatus = status;   // before the core hears of it: its answer (Play) can change the player at once, and that change comes back here with this same status
+  if (status === 'idle' && prevStatus !== 'paused') pausedItem = null;
+  if (status === 'idle' && prevStatus === 'playing' && !vctl.userSpeaking() && !dictation.active()) { log('audio', 'queue finished: end sound'); vctl.cue('nothing'); }   // 🧑 "no idea whether it just got stuck or it's finished"
+  if (status !== prevStatus) vctl.playback(status);
   $('play').dataset.state = status;
   try { navigator.mediaSession.playbackState = status === 'playing' || status === 'loading' ? 'playing' : status === 'paused' ? 'paused' : 'none'; } catch { /* unsupported */ }
   $('play').setAttribute('aria-label', status === 'playing' ? t('pause') : t('play'));
@@ -1119,8 +1120,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=d61a222ccf'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=d61a222ccf'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=d3d08ebcca'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=d3d08ebcca'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
