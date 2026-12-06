@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=ea9ae74703';
-import {createKeywordSpotter} from './kws.mjs?v=ea9ae74703';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=ea9ae74703';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=ea9ae74703';
-import {itemsOf} from './model.mjs?v=ea9ae74703';
-import {$, toast} from './chrome.mjs?v=ea9ae74703';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=ea9ae74703';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=ea9ae74703';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=2535d7b0d6';
+import {createKeywordSpotter} from './kws.mjs?v=2535d7b0d6';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=2535d7b0d6';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=2535d7b0d6';
+import {itemsOf} from './model.mjs?v=2535d7b0d6';
+import {$, toast} from './chrome.mjs?v=2535d7b0d6';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=2535d7b0d6';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=2535d7b0d6';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -115,7 +115,7 @@ export function createVoiceControl(ctx) {
     }
   }
 
-  const navWord = nav => `${nav.unread ? tr('nav.unread') : nav.restart ? tr('nav.restart') : nav.dir === 0 ? tr('nav.again') : nav.whole ? (nav.dir > 0 ? tr('nav.nextMsg') : tr('nav.backMsg')) : nav.dir > 0 ? tr('nav.next') : tr('nav.back')}${nav.count > 1 ? ' ' + nav.count : ''}`;
+  const navWord = nav => `${nav.unread ? tr('nav.unread') : nav.end ? tr('nav.end') : nav.restart ? tr('nav.restart') : nav.dir === 0 ? tr('nav.again') : nav.whole ? (nav.dir > 0 ? tr('nav.nextMsg') : tr('nav.backMsg')) : nav.dir > 0 ? tr('nav.next') : tr('nav.back')}${nav.count > 1 ? ' ' + nav.count : ''}`;
   const readable = n => n.replace(/[_-]/g, ' ');
   /** The words of a core prompt, in the interface language. */
   function promptText({key, args}) {
@@ -131,7 +131,7 @@ export function createVoiceControl(ctx) {
       case 'playing': return tr('say.playing');
       case 'sending_log': return tr('say.sendingLog');
       case 'log_failed': return tr('say.logFailed');
-      case 'nav': return navWord({dir: Number(args[0]), count: Number(args[1]), whole: args[2] === '1', unread: args[3] === '1', restart: args[4] === '1'});
+      case 'nav': return navWord({dir: Number(args[0]), count: Number(args[1]), whole: args[2] === '1', unread: args[3] === '1', restart: args[4] === '1', end: args[5] === '1'});
       case 'many': return args.map(promptText).join(tr('sep'));
       default: return '';
     }
