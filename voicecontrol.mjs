@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=c960ff466c';
-import {createKeywordSpotter} from './kws.mjs?v=c960ff466c';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=c960ff466c';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=c960ff466c';
-import {itemsOf} from './model.mjs?v=c960ff466c';
-import {$, toast} from './chrome.mjs?v=c960ff466c';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=c960ff466c';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=c960ff466c';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d98acdea3c';
+import {createKeywordSpotter} from './kws.mjs?v=d98acdea3c';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=d98acdea3c';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=d98acdea3c';
+import {itemsOf} from './model.mjs?v=d98acdea3c';
+import {$, toast} from './chrome.mjs?v=d98acdea3c';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=d98acdea3c';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=d98acdea3c';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -101,6 +101,7 @@ export function createVoiceControl(ctx) {
       case 'pause': if (['playing', 'loading'].includes(player.position().status)) player.pause(); break;
       case 'sound': playSound(act); break;
       case 'stop_sound': player.stopSay(); recorder.unmute(); if (currentSound) { const id = currentSound; currentSound = null; setTimeout(() => vs(TAG.soundDone, '', id)); } break;
+      case 'warm': player.warmSay(act.names.map(n => tr('say.nowOn', {name: readable(n)}))); break;
       case 'flush': recorder.flush(); break;
       case 'capture_from': log('vc', `command clip starts where the command word ended (${act.ms}); the recorder's pre-roll holds it`); break;
       case 'draft': if (act.text) { lastText = act.text; setDraft([base.trim(), act.text].filter(Boolean).join(' ')); } else { lastText = ''; restoreBase = true; } break;

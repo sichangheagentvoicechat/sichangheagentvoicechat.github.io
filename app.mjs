@@ -1,23 +1,23 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=c960ff466c';
-import {createLatency} from './latency.mjs?v=c960ff466c';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=c960ff466c';
-import {createVoice} from './voice.mjs?v=c960ff466c';
-import {createSender} from './vcore.mjs?v=c960ff466c';
-import {createPlayer} from './player.mjs?v=c960ff466c';
-import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=c960ff466c';
-import {createModel, parsed, itemsOf} from './model.mjs?v=c960ff466c';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=c960ff466c';
-import {store} from './store.mjs?v=c960ff466c';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=c960ff466c';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=c960ff466c';
-import {createReads} from './reads.mjs?v=c960ff466c';
-import {createVoiceControl} from './voicecontrol.mjs?v=c960ff466c';
-import {createDictation} from './dictation.mjs?v=c960ff466c';
-import {rankTopics, similarText} from './grammar.mjs?v=c960ff466c';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=c960ff466c';
+import {createLog} from './log.mjs?v=d98acdea3c';
+import {createLatency} from './latency.mjs?v=d98acdea3c';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=d98acdea3c';
+import {createVoice} from './voice.mjs?v=d98acdea3c';
+import {createSender} from './vcore.mjs?v=d98acdea3c';
+import {createPlayer} from './player.mjs?v=d98acdea3c';
+import {EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d98acdea3c';
+import {createModel, parsed, itemsOf} from './model.mjs?v=d98acdea3c';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=d98acdea3c';
+import {store} from './store.mjs?v=d98acdea3c';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=d98acdea3c';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=d98acdea3c';
+import {createReads} from './reads.mjs?v=d98acdea3c';
+import {createVoiceControl} from './voicecontrol.mjs?v=d98acdea3c';
+import {createDictation} from './dictation.mjs?v=d98acdea3c';
+import {rankTopics, similarText} from './grammar.mjs?v=d98acdea3c';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=d98acdea3c';
 
-const BUILD = 'v2.0-c960ff466c';
+const BUILD = 'v2.0-d98acdea3c';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -91,7 +91,8 @@ if (cache) {   // an older build cached channel-topic messages twice (also witho
   for (const list of Object.values(cache.msgs ?? {})) for (const m of list) if (m.t0 !== undefined) keyInfo.set(m.subject, {streamId: m.stream_id, topic: m.t0}); model.restore(cache); current ??= cache.current; }
 
 const player = createPlayer({core, kept,
-  log, voice, mayPlay: () => !vctl.sessionOpen() && !dictation.active() && (tapForce || midMessage || !vctl.userSpeaking()),   // 🧑 "it randomly stops in the middle of agent playback": background speech never holds the next chunk of a message already being read, only the start of a new one   // a play tap overrides 'you are talking' (background speech kept the player held: 🧑 2026-11-29 log), never an open input session budgetTight: () => !!zulip.rateLimitedForMs() || zulip.lowBudget() || zulip.callsLastMinute() > 30,
+  log, voice, mayPlay: () => !player.saying() && !vctl.sessionOpen() && !dictation.active() &&   // 🧑 "Speech, simultaneously, before starting playing the next message" ... "they overlap": no message audio while a prompt ("Now on X", "Back 2", urgent) is made or spoken
+    (tapForce || midMessage || !vctl.userSpeaking()),   // 🧑 "it randomly stops in the middle of agent playback": background speech never holds the next chunk of a message already being read, only the start of a new one   // a play tap overrides 'you are talking' (background speech kept the player held: 🧑 2026-11-29 log), never an open input session budgetTight: () => !!zulip.rateLimitedForMs() || zulip.lowBudget() || zulip.callsLastMinute() > 30,
   onItemStart(item) { userHold = false; midMessage = !item.last; log('audio', `start ${item.key}`); lat.finish('play:' + item.msgId, 'ready+playing'); if (burst?.pending) return; store.set('voice2-pos', {topic: current, msgId: item.msgId, idx: item.idx}); store.set('voice2-last', {topic: current, msgId: item.msgId, idx: item.idx}); if (after(item, watermark())) store.set(wmKey(current), {msgId: item.msgId, idx: item.idx}); pausedItem = {topic: current, msgId: item.msgId, idx: item.idx}; const before = model.unreadAgentMessages(current).filter(m => m.id < item.msgId).map(m => m.id); if (before.length) markRead(before); nowMsgId = item.msgId; nowIdx = item.idx; highlight(); if (follow) scrollToNow(); updateJump(); setMediaSession(item); },
   onItemEnd(item) {
     if (!item) return;   // 🧑 2026-12-02 "TypeError: undefined is not an object (evaluating 'item.last')": the queue was replaced before the end of the old one was reported
@@ -1116,8 +1117,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=c960ff466c'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=c960ff466c'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=d98acdea3c'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=d98acdea3c'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
