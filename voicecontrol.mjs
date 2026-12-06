@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d4bc31b083';
-import {createKeywordSpotter} from './kws.mjs?v=d4bc31b083';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=d4bc31b083';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=d4bc31b083';
-import {itemsOf} from './model.mjs?v=d4bc31b083';
-import {$, toast} from './chrome.mjs?v=d4bc31b083';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=d4bc31b083';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=d4bc31b083';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=0b037a82c6';
+import {createKeywordSpotter} from './kws.mjs?v=0b037a82c6';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=0b037a82c6';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=0b037a82c6';
+import {itemsOf} from './model.mjs?v=0b037a82c6';
+import {$, toast} from './chrome.mjs?v=0b037a82c6';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=0b037a82c6';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=0b037a82c6';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -110,7 +110,7 @@ export function createVoiceControl(ctx) {
       case 'switch_back': ctx.switchBack(); break;
       case 'switch_next': ctx.switchNextUnread(act.text); break;
       case 'navigate': ctx.navigate(act.nav); break;
-      case 'upload_log': ctx.sendLog('voice command').then(r => { if (!r?.ok) say(promptText({key: 'log_failed', args: []})); }); break;
+      case 'upload_log': ctx.sendLog('voice command').then(r => vs(TAG.logDone, '', r?.ok ? 1 : 0)); break;   // a failure is said by the core, in its one sound queue
       case 'notify': { const t = act.prompt.key === 'ignored' ? tr('vc.ignored', {heard: act.prompt.args[0]}) : act.prompt.key === 'unrecognized' ? tr('vc.unrecognizedToast', {heard: act.prompt.args[0]}) : act.prompt.key === 'no_conn' ? tr('vc.noConnToast') : ''; if (t) toast(t); break; }
       case 'start_timer': clearTimeout(timers.get(act.timer)); timers.set(act.timer, setTimeout(() => vs(TAG.timer, '', act.timer), act.ms)); break;
       case 'cancel_timer': clearTimeout(timers.get(act.timer)); break;
