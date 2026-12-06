@@ -8,22 +8,22 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=0b037a82c6';
-import {createKeywordSpotter} from './kws.mjs?v=0b037a82c6';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=0b037a82c6';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=0b037a82c6';
-import {itemsOf} from './model.mjs?v=0b037a82c6';
-import {$, toast} from './chrome.mjs?v=0b037a82c6';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=0b037a82c6';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=0b037a82c6';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d61a222ccf';
+import {createKeywordSpotter} from './kws.mjs?v=d61a222ccf';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=d61a222ccf';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=d61a222ccf';
+import {itemsOf} from './model.mjs?v=d61a222ccf';
+import {$, toast} from './chrome.mjs?v=d61a222ccf';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=d61a222ccf';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=d61a222ccf';
 
-const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35};   // the quiet pulses were the ones the human could not hear
+const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
 const LATE_HIT_WAIT_MS = 600;   // the on-device spotter can report a start word up to ~0.5 s after the clip ended; a clip is never judged keyword-less before that
 const PIECE_MAX_CALLS_PER_MIN = 30, PIECE_TIGHT_CALLS_PER_MIN = 15;   // live refreshes of the growing piece stop when Zulip calls this minute pass this
 const UPLOADS_PER_MIN = 8, EMPTY_RUN_BACKOFF = 3, BACKOFF_MS = 60000;
 const EN_HINT = 'The speaker is talking in English.';   // names no control word, so noise cannot echo one back
-const EARCON_KIND = {ready: 'ready', command: 'command', done: 'done', cancel: 'cancel', empty: 'empty', tick: 'tick', pulse_input: 'pulseInput', pulse_command: 'pulseCommand'};
+const EARCON_KIND = {ready: 'ready', command: 'command', done: 'done', cancel: 'cancel', empty: 'empty', tick: 'tick', pulse_input: 'pulseInput', pulse_command: 'pulseCommand', error: 'error', nothing: 'nothing', updated: 'updated', interrupted: 'interrupted', disconnected: 'disconnected', limited: 'limited', notice: 'notice', reload: 'reload'};
 const COMMAND_TAGS = {POSITIVE: 'positive', NEGATIVE: 'negative', NUMBER_ONE: 'number one', NUMBER_TWO: 'number two', NUMBER_THREE: 'number three', CANCEL: 'cancel', SKIP_FORWARD: 'skip forward', SKIP_BACKWARD: 'skip backward'};
 
 /**
@@ -78,6 +78,10 @@ export function createVoiceControl(ctx) {
     if (!(before & STATE.session)) base = draft.value;
     for (const act of vcore.step(tag, text, a, b, c, d)) perform(act);
     if (restoreBase) { restoreBase = false; setDraft(base); ctx.saveDraft(); }
+    syncAfter(before);
+  }
+  /** What follows any change of the core's state: the shell's own state (hold, local commands, recorder modes, UI) follows the bits. `before`: the bits before the change. */
+  function syncAfter(before) {
     const after = bits();
     if ((before ^ after) & STATE.held) { held = !!(after & STATE.held); ctx.holdPlayback?.(held); }
     if (!(before & (STATE.command | STATE.choice)) && (after & (STATE.command | STATE.choice))) armLocalCommands();
@@ -100,7 +104,7 @@ export function createVoiceControl(ctx) {
       case 'play': ctx.resumeAfterPause(); setTimeout(() => { if (!['playing', 'loading'].includes(player.position().status)) vs(TAG.chunkEnded, '', 1); }, 600); break;
       case 'pause': if (['playing', 'loading'].includes(player.position().status)) player.pause(); break;
       case 'sound': playSound(act); break;
-      case 'stop_sound': player.stopSay(); recorder.unmute(); if (currentSound) { const id = currentSound; currentSound = null; setTimeout(() => vs(TAG.soundDone, '', id)); } break;
+      case 'stop_sound': player.stopSay(); player.ambient(false); recorder.unmute(); if (currentSound) { const id = currentSound; currentSound = null; setTimeout(() => vs(TAG.soundDone, '', id)); } break;
       case 'warm': log('vc', `warm ahead: ${act.names.join(', ')}`); player.warmSay(act.names.map(n => tr('say.nowOn', {name: readable(n)}))); player.warmChunks(act.names.map(n => ctx.warmItems?.(n) ?? [])); break;
       case 'flush': recorder.flush(); break;
       case 'capture_from': log('vc', `command clip starts where the command word ended (${act.ms}); the recorder's pre-roll holds it`); break;
@@ -143,8 +147,9 @@ export function createVoiceControl(ctx) {
     }
   }
   /** One sound at a time (the core serializes them); the microphone ignores speech while it plays, a keyword still interrupts it. */
-  function playSound({id, earcon, say: prompt, announce, urgent}) {
+  function playSound({id, earcon, say: prompt, announce, urgent, waiting}) {
     currentSound = id;
+    if (waiting) { player.ambient(true); return; }   // plays until the core's `stop_sound`
     const done = ms => setTimeout(() => { if (currentSound === id) { currentSound = null; vs(TAG.soundDone, '', id); } }, ms);
     if (urgent) {   // 🧑 2026-12-02 "the urgent notice plays over my own speech": the core releases it only in standby while the human is silent; this only plays it (three high beeps, then the topic when voice control is on)
       const beeps = EARCON_NOTES.limited.length * EARCON_NOTE_S * 1000;
@@ -347,12 +352,25 @@ export function createVoiceControl(ctx) {
     /** For tests and the debug page: what the device or the transcript would deliver. */
     hear: {keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { voiceControl = true; vs(TAG.voiceOn, '', 1); }, onset: utt => vs(TAG.onset, '', utt), failed: utt => vs(TAG.failed, '', utt)},
     sessionOpen,
+    /** 🧑 2026-12-06 "the core owns every sound": the app asks for an earcon (`updated`, `interrupted`, `disconnected`, `limited`, `nothing`, `error`, `tick`, ...) and the core queues, drops or plays it. */
+    cue: kind => vs(TAG.cue, kind),
+    /** The app is waiting for audio (loading, offline): the core plays the waiting sound while the line is otherwise empty and the human is silent. */
+    waiting: on => vs(TAG.waiting, '', on ? 1 : 0),
     /** An urgent message arrived in `topic`: the core says when it may be heard. */
     urgent: topic => vs(TAG.urgent, topic),
-    /** For a live swap: the input session or command mode open now. */
-    snapshot: () => ({session: sessionOpen(), command: !!(bits() & STATE.command)}),
+    /** For a live swap: the core's whole state (`core`, see `Core::save`) and what the shell keeps beside it. */
+    snapshot: () => ({session: sessionOpen(), command: !!(bits() & STATE.command), core: vcore.save(), base, lastText}),
     /** The next version reopens what was open: the core is new, so the keyword that opens it is replayed (the draft is read back from the store). */
-    resume(s) { if (!s || !voiceControl || !(s.session || s.command)) return; vs(TAG.voiceOn, '', 1); if (s.session) vs(TAG.keyword, '', KW.ATTENTION, Date.now()); else if (s.command) vs(TAG.keyword, '', KW.POTATO, Date.now()); },
+    resume(s) {
+      if (!s) return;
+      const before = bits(), acts = s.core ? vcore.load(s.core) : null;
+      if (!acts) { if (voiceControl && (s.session || s.command)) { vs(TAG.voiceOn, '', 1); vs(TAG.keyword, '', s.session ? KW.ATTENTION : KW.POTATO, Date.now()); } return; }   // a snapshot of another version or none: the open mode is opened again by its word
+      ({base = '', lastText = ''} = {base: s.base, lastText: s.lastText});
+      for (const act of acts) perform(act);   // the timers that were pending go on with what remained of them
+      syncAfter(before);
+      if (voiceControl) vs(TAG.voiceOn, '', 1);   // utterance numbers start again in this version; an open session stays open
+      log('vc', `voice core restored from the previous version${sessionOpen() ? ' (session open)' : ''}`);
+    },
     micQuietMs: () => recorder.quietMs(),
     /** A saved "on" re-arms after reload: try at once, else on the first tap anywhere. */
     relocalize() { setVcState(...vcShown); },
