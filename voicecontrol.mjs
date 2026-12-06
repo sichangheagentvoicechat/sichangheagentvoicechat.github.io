@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=d3d08ebcca';
-import {createKeywordSpotter} from './kws.mjs?v=d3d08ebcca';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=d3d08ebcca';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=d3d08ebcca';
-import {itemsOf} from './model.mjs?v=d3d08ebcca';
-import {$, toast} from './chrome.mjs?v=d3d08ebcca';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=d3d08ebcca';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=d3d08ebcca';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=62b7740de6';
+import {createKeywordSpotter} from './kws.mjs?v=62b7740de6';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=62b7740de6';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=62b7740de6';
+import {itemsOf} from './model.mjs?v=62b7740de6';
+import {$, toast} from './chrome.mjs?v=62b7740de6';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=62b7740de6';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=62b7740de6';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -265,6 +265,7 @@ export function createVoiceControl(ctx) {
   /** Uploads one clip and gives the core its transcript; the core decides what it means. */
   async function transcribe(blob, meta, utt, final) {
     const standby = !(bits() & (STATE.session | STATE.choice));
+    if (final) vs(TAG.clipEnd, '', utt);   // 🧑 2026-12-06 the speech is over; the transcript comes later and must not hold reading meanwhile
     log('vc', `clip ${Math.round(meta.ms ?? 0)}ms (${Math.round(meta.speechMs ?? 0)}ms speech) ${sessionOpen() ? 'in reply' : choiceOpen() ? 'for the question' : 'for the start word'}`);
     if (standby) {
       // 🧑 "it's very difficult to trigger command mode": during playback the spotter often misses the keyword; a short clip then still goes to the server (at most 6 a minute).
