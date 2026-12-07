@@ -6,7 +6,7 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=62b7740de6';
+import {speechLang} from './i18n.mjs?v=69e1aebea3';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const AHEAD = 2;
 const URL_FRESH_MS = 25000;

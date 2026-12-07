@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=62b7740de6';
-import {createKeywordSpotter} from './kws.mjs?v=62b7740de6';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=62b7740de6';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=62b7740de6';
-import {itemsOf} from './model.mjs?v=62b7740de6';
-import {$, toast} from './chrome.mjs?v=62b7740de6';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=62b7740de6';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=62b7740de6';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=69e1aebea3';
+import {createKeywordSpotter} from './kws.mjs?v=69e1aebea3';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=69e1aebea3';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=69e1aebea3';
+import {itemsOf} from './model.mjs?v=69e1aebea3';
+import {$, toast} from './chrome.mjs?v=69e1aebea3';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=69e1aebea3';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=69e1aebea3';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -196,8 +196,8 @@ export function createVoiceControl(ctx) {
     kept: ctx.kept,
     pieceMsPerAudioS: () => voice.sttMsPerAudioS(),
     log, pieceTight: () => zulip.lowBudget() || zulip.callsLastMinute() > PIECE_TIGHT_CALLS_PER_MIN, partialReady: () => !pieceBusy && !zulip.rateLimitedForMs() && !zulip.lowBudget() && zulip.callsLastMinute() < PIECE_MAX_CALLS_PER_MIN, onClip: ctx.onClip, onLevel: ctx.onLevel, onBarge, onCommandClip,
-    onSpeechOnset: () => { if (!kwsSpotter.ready()) return; kwsSpotter.restart(0.6); if (bits() & (STATE.command | STATE.choice)) kwsSpotter.restartCommands(0.6); },
-    onKwsAudio: (samples, ownSound) => { kwsSpotter.feed(samples, ownSound, !!(bits() & (STATE.command | STATE.choice))); },
+    onSpeechOnset: (prerollS = 0.6) => { if (!kwsSpotter.ready()) return; kwsSpotter.restart(prerollS); if (bits() & (STATE.command | STATE.choice)) kwsSpotter.restartCommands(prerollS); },
+    onKwsAudio: (samples, ownSound, muted) => { kwsSpotter.feed(samples, ownSound, !!(bits() & (STATE.command | STATE.choice)), muted); },
     onEarcon: kind => { if (suspended() && kind !== 'command' && kind !== 'tick') return; player.earcon(EARCON_NOTES[kind], EARCON_NOTE_S, EARCON_GAIN[kind] ?? 0.45); try { navigator.vibrate?.(kind === 'cancel' ? [60, 40, 60] : 0); } catch { /* unsupported (iOS) */ } if (lastHitAt && Date.now() - lastHitAt < 1500) log('lat', `local hit -> ${kind} sound started in ${Date.now() - lastHitAt}ms`); },
   });
 
