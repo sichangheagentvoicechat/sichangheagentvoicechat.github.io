@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=09297540fd';
-import {createLatency} from './latency.mjs?v=09297540fd';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=09297540fd';
-import {createVoice} from './voice.mjs?v=09297540fd';
-import {createSender} from './vcore.mjs?v=09297540fd';
-import {createPlayer} from './player.mjs?v=09297540fd';
-import {createModel, parsed, itemsOf} from './model.mjs?v=09297540fd';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=09297540fd';
-import {store} from './store.mjs?v=09297540fd';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=09297540fd';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=09297540fd';
-import {createReads} from './reads.mjs?v=09297540fd';
-import {createVoiceControl} from './voicecontrol.mjs?v=09297540fd';
-import {createDictation} from './dictation.mjs?v=09297540fd';
-import {rankTopics, similarText} from './grammar.mjs?v=09297540fd';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=09297540fd';
+import {createLog} from './log.mjs?v=f93585e7e8';
+import {createLatency} from './latency.mjs?v=f93585e7e8';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=f93585e7e8';
+import {createVoice} from './voice.mjs?v=f93585e7e8';
+import {createSender} from './vcore.mjs?v=f93585e7e8';
+import {createPlayer} from './player.mjs?v=f93585e7e8';
+import {createModel, parsed, itemsOf} from './model.mjs?v=f93585e7e8';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=f93585e7e8';
+import {store} from './store.mjs?v=f93585e7e8';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=f93585e7e8';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=f93585e7e8';
+import {createReads} from './reads.mjs?v=f93585e7e8';
+import {createVoiceControl} from './voicecontrol.mjs?v=f93585e7e8';
+import {createDictation} from './dictation.mjs?v=f93585e7e8';
+import {rankTopics, similarText} from './grammar.mjs?v=f93585e7e8';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=f93585e7e8';
 
-const BUILD = 'v2.0-09297540fd';
+const BUILD = 'v2.0-f93585e7e8';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -248,23 +248,8 @@ async function loadRecent() {
     if (x.ok) for (const m of x.data.messages) model.add(ing(m));
   }
   model.markRead(reads.pending());
-  markReadBeforeOwnReplies();
 }
 
-/** 🧑 "threads that I've read ... have my message as the last message ... screws up the ordering": in every thread with a loaded message of the human's,
- * everything before the human's latest message counts as read (sent to Zulip too, so other clients agree). */
-/** The player still has (part of) message `id` to read: playback marks it read when it is heard, nothing else may (🧑 2026-11-29: a reply cut a message off mid-way). */
-const queuedForPlay = id => player.position().status !== 'idle' && (player.queuedMsgIds?.() ?? []).includes(id);
-function markReadBeforeOwnReplies() {
-  const ids = [];
-  for (const t of model.allTopics()) {
-    const mine = model.messages(t.name).filter(m => model.isMine(m) && !m.local).at(-1);
-    if (mine) ids.push(...model.unreadBefore(t.name, mine.id).filter(id => !queuedForPlay(id)));
-  }
-  if (!ids.length) return;
-  log('read', `${ids.length} message(s) before your own replies marked read`);
-  markRead(ids);
-}
 
 async function loadChannels() {
   const r = await zulip.call('GET', 'users/me/subscriptions');
@@ -374,8 +359,6 @@ function onTaskMessage(m) {
   if (!model.add(m)) return;
   if (model.isAgent(m) && /^urgent · /.test(m.subject) && m.subject !== current) showUrgent(m);
   else if (m.subject === urgentTopic && model.isMine(m)) hideUrgent();
-  // 🧑 "the threads that I replied to still show unread messages": a reply (from here, Neovim or Zulip) means everything before it in that thread was read
-  if (model.isMine(m)) { const before = model.unreadBefore(m.subject, m.id).filter(id => !queuedForPlay(id)); if (before.length) { log('read', `reply in ${m.subject}: ${before.length} earlier message(s) marked read`); markRead(before); renderUnread(); } }
   const stick = atBottom();
   if (m.subject === current) {
     appendMessage(m);
@@ -751,7 +734,6 @@ async function loadTopicUntilLoaded(topic) {
     if (r.ok) {
       for (const m of r.data.messages) model.add(ing(m));   // channel topics are keyed "channel · topic": adding the raw message made a second, unkeyed row
       model.markLoaded(topic);
-      { const mine = model.messages(topic).filter(x => model.isMine(x) && !x.local).at(-1); const before = mine ? model.unreadBefore(topic, mine.id).filter(id => !queuedForPlay(id)) : []; if (before.length) { log('read', `${topic}: ${before.length} message(s) before your last reply marked read`); markRead(before); } }   // threads replied to before the reply rule existed
       if (current !== topic) return;
       hasEarlier = !r.data.found_oldest && r.data.messages.length >= 40;
       const shown = els.size; loading = null; renderUnread();
@@ -1110,8 +1092,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=09297540fd'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=09297540fd'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=f93585e7e8'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=f93585e7e8'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
