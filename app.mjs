@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=34a552c31f';
-import {createLatency} from './latency.mjs?v=34a552c31f';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=34a552c31f';
-import {createVoice} from './voice.mjs?v=34a552c31f';
-import {createSender} from './vcore.mjs?v=34a552c31f';
-import {createPlayer} from './player.mjs?v=34a552c31f';
-import {createModel, parsed, itemsOf} from './model.mjs?v=34a552c31f';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=34a552c31f';
-import {store} from './store.mjs?v=34a552c31f';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=34a552c31f';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=34a552c31f';
-import {createReads} from './reads.mjs?v=34a552c31f';
-import {createVoiceControl} from './voicecontrol.mjs?v=34a552c31f';
-import {createDictation} from './dictation.mjs?v=34a552c31f';
-import {rankTopics, similarText} from './grammar.mjs?v=34a552c31f';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=34a552c31f';
+import {createLog} from './log.mjs?v=09297540fd';
+import {createLatency} from './latency.mjs?v=09297540fd';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=09297540fd';
+import {createVoice} from './voice.mjs?v=09297540fd';
+import {createSender} from './vcore.mjs?v=09297540fd';
+import {createPlayer} from './player.mjs?v=09297540fd';
+import {createModel, parsed, itemsOf} from './model.mjs?v=09297540fd';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=09297540fd';
+import {store} from './store.mjs?v=09297540fd';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=09297540fd';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=09297540fd';
+import {createReads} from './reads.mjs?v=09297540fd';
+import {createVoiceControl} from './voicecontrol.mjs?v=09297540fd';
+import {createDictation} from './dictation.mjs?v=09297540fd';
+import {rankTopics, similarText} from './grammar.mjs?v=09297540fd';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=09297540fd';
 
-const BUILD = 'v2.0-34a552c31f';
+const BUILD = 'v2.0-09297540fd';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -388,7 +388,8 @@ function onTaskMessage(m) {
 
 /** A new agent message in the open topic: queue it for autoplay and honour its `[switch: TASK]` line. */
 function onNewAgentMessage(m) {
-  if (takeReplacement(m)) return;
+  readFromStarted = null; vctl.messageArrived(m);   // the core knows by its ids whether it replaces a deleted message
+  if (readFromStarted === m.id) return;
   if (inheritReadFromDeleted(m)) return;
   lat.begin('play:' + m.id, 'playback', performance.now() - Math.max(0, Date.now() - m.timestamp * 1000));   // starts at the server's timestamp
   lat.stage('play:' + m.id, 'to-client');
@@ -405,7 +406,6 @@ function onNewAgentMessage(m) {
 }
 
 // ---- edited and deleted messages (amh replaces a message by deleting it and posting a new one) ----
-let replacementWait = null;   // `{topic, until, timer}` while the message being read was deleted and its replacement may still arrive
 const reading = id => nowMsgId === id && ['playing', 'loading', 'paused'].includes(player.position().status);
 function forgetReadState(id) {
   const pos = store.get('voice2-pos', null); if (pos?.msgId === id) store.set('voice2-pos', null);
@@ -430,23 +430,14 @@ function onMessageEdited(id, content) {
 }
 function onMessageDeleted(id) {
   const m = model.find(id); if (!m) return;
-  const wasReading = reading(id), topic = m.subject;
+  const wasReading = reading(id), topic = m.subject, chunk = Math.max(0, nowIdx);
   if (model.isAgent(m)) { recentlyDeleted.push({topic, content: m.content, read: !!m.flags?.includes('read'), at: Date.now()}); if (recentlyDeleted.length > 10) recentlyDeleted.shift(); }
   model.remove(topic, id);
   { const d = recentlyDeleted.at(-1); if (d && d.read && d.topic === topic) for (const x of model.unreadAgentMessages(topic)) if (x.id > id && Math.abs(Date.now() - x.timestamp * 1000) <= REPLACEMENT_WINDOW_MS && inheritReadFromDeleted(x)) break; }   // the replacement was already here
   els.get(id)?.remove(); els.delete(id); forgetReadState(id);
   log('app', `message ${id} deleted${wasReading ? ' while being read' : ''}`);
   player.removeFuture(id);
-  if (wasReading && model.isAgent(m)) {
-    player.stop(); vctl.cue('updated');
-    const recent = x => model.isAgent(x) && x.id > id && !x.flags?.includes('read') && Math.abs(Date.now() - x.timestamp * 1000) <= REPLACEMENT_WINDOW_MS;
-    const found = model.agentMessages(topic).find(recent);
-    if (found) setTimeout(() => playFrom(found, 0), 700);
-    else {   // the replacement is usually posted a moment after the delete; if none comes, reading carries on with whatever is queued
-      const timer = setTimeout(() => { replacementWait = null; maybeAutoplay(); }, 3000);
-      replacementWait = {topic, until: Date.now() + REPLACEMENT_WINDOW_MS, timer};
-    }
-  }
+  if (wasReading && model.isAgent(m)) { vctl.messageDeleted(id, m.sender_id, chunk); player.stop(); vctl.cue('updated'); }   // the core decides: wait for a replacement and read it from this chunk, or read on
   renderUnread(); persist();
 }
 
@@ -462,13 +453,12 @@ function inheritReadFromDeleted(m) {
   return true;
 }
 const REPLACEMENT_WINDOW_MS = 10000;
-/** A new agent message that replaces the one just deleted (same topic, within the window): read it from its start. */
-function takeReplacement(m) {
-  if (!replacementWait || replacementWait.topic !== m.subject || Date.now() > replacementWait.until) return false;
-  clearTimeout(replacementWait.timer); replacementWait = null;
-  log('app', `replacement ${m.id} read from its start`);
-  setTimeout(() => playFrom(m, 0), 700);
-  return true;
+let readFromStarted = null;   // the id of the message the core just had read from a chunk
+/** The core's `read_from`: a replacement is read from the chunk its predecessor had reached (the last one when it is shorter), then what comes after. */
+function readFrom(id, chunk) {
+  const m = model.find(id); if (!m) return;
+  readFromStarted = id; log('app', `replacement ${id} read from chunk ${chunk}`);
+  playFrom(m, Math.min(chunk, Math.max(0, itemsOf(m).length - 1)));
 }
 
 // ---- reading ----
@@ -517,7 +507,7 @@ function pausedAcrossSwap() {
 function maybeAutoplay() {
   if (pausedAcrossSwap()) return;
   { const wait = vctl.soundLeftMs?.() ?? 0; if (wait > 0 && wait < 3000) { clearTimeout(maybeAutoplay.t); maybeAutoplay.t = setTimeout(maybeAutoplay, wait + 60); return; } }   // a chime (e.g. cancel) is still playing: reading starts after it, never over it
-  if (replacementWait) return;
+  if (vctl.replacing()) return;   // a deleted message's replacement is awaited or about to be read: the core starts it
   if (autoplay && current && player.position().status === 'idle' && !vctl.userSpeaking() && vctl.micQuietMs() < PLAY_QUIET_MS) { clearTimeout(maybeAutoplay.t); maybeAutoplay.t = setTimeout(maybeAutoplay, 250); return; }
   if (!autoplay || !current || vctl.userSpeaking() || player.position().status !== 'idle') return;   // never start speech while the user speaks
   // Forward only: anything older than the newest read message counts as read and is never played again.
@@ -888,7 +878,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
 }
 
 const vctl = createVoiceControl({
-  core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, maybeAutoplay, resumeAfterPause, holdPlayback,
+  core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
 });
 const dictation = createDictation({
@@ -1120,8 +1110,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=34a552c31f'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=34a552c31f'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=09297540fd'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=09297540fd'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

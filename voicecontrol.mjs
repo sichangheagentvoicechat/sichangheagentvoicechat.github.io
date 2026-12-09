@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=34a552c31f';
-import {createKeywordSpotter} from './kws.mjs?v=34a552c31f';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=34a552c31f';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=34a552c31f';
-import {itemsOf} from './model.mjs?v=34a552c31f';
-import {$, toast} from './chrome.mjs?v=34a552c31f';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=34a552c31f';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=34a552c31f';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=09297540fd';
+import {createKeywordSpotter} from './kws.mjs?v=09297540fd';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=09297540fd';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=09297540fd';
+import {itemsOf} from './model.mjs?v=09297540fd';
+import {$, toast} from './chrome.mjs?v=09297540fd';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=09297540fd';
+import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=09297540fd';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -102,6 +102,7 @@ export function createVoiceControl(ctx) {
   function perform(act) {
     switch (act.kind) {
       case 'play': ctx.resumeAfterPause(); setTimeout(() => { if (!['playing', 'loading'].includes(player.position().status)) vs(TAG.chunkEnded, '', 1); }, 600); break;
+      case 'read_from': ctx.readFrom(act.id, act.chunk); break;
       case 'pause': if (['playing', 'loading'].includes(player.position().status)) player.pause(); break;
       case 'sound': playSound(act); break;
       case 'stop_sound': player.stopSay(); player.ambient(false); recorder.unmute(); if (currentSound) { const id = currentSound; currentSound = null; setTimeout(() => vs(TAG.soundDone, '', id)); } break;
@@ -357,6 +358,12 @@ export function createVoiceControl(ctx) {
     cue: kind => vs(TAG.cue, kind),
     /** The app is waiting for audio (loading, offline): the core plays the waiting sound while the line is otherwise empty and the human is silent. */
     waiting: on => vs(TAG.waiting, '', on ? 1 : 0),
+    /** An agent message arrived in the thread shown: the core knows by its ids whether it replaces a deleted one (then it answers `read_from`). */
+    messageArrived: m => vs(TAG.message, '', 1, m.id, m.sender_id),
+    /** 🧑 "Playback cuts off mid-message while reading an agent's reply.": message `id` of `sender` was deleted while its chunk `chunk` was read; the app stopped its speech. The core waits for a replacement, then reads it from that chunk or reads on. */
+    messageDeleted: (id, sender, chunk) => vs(TAG.deleted, '', id, sender, chunk),
+    /** A deleted message's replacement is awaited or about to be read: the app starts no reading of its own. */
+    replacing: () => !!(bits() & STATE.replacing),
     /** An urgent message arrived in `topic`: the core says when it may be heard. */
     urgent: topic => vs(TAG.urgent, topic),
     /** For a live swap: the core's whole state (`core`, see `Core::save`) and what the shell keeps beside it. */
