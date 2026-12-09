@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=94561ebd3e';
-import {createLatency} from './latency.mjs?v=94561ebd3e';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=94561ebd3e';
-import {createVoice} from './voice.mjs?v=94561ebd3e';
-import {createSender, createReadPolicy, READ} from './vcore.mjs?v=94561ebd3e';
-import {createPlayer} from './player.mjs?v=94561ebd3e';
-import {createModel, parsed, itemsOf} from './model.mjs?v=94561ebd3e';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=94561ebd3e';
-import {store} from './store.mjs?v=94561ebd3e';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=94561ebd3e';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=94561ebd3e';
-import {createReads} from './reads.mjs?v=94561ebd3e';
-import {createVoiceControl} from './voicecontrol.mjs?v=94561ebd3e';
-import {createDictation} from './dictation.mjs?v=94561ebd3e';
-import {rankTopics} from './grammar.mjs?v=94561ebd3e';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=94561ebd3e';
+import {createLog} from './log.mjs?v=77f64f103d';
+import {createLatency} from './latency.mjs?v=77f64f103d';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=77f64f103d';
+import {createVoice} from './voice.mjs?v=77f64f103d';
+import {createSender, createReadPolicy, READ} from './vcore.mjs?v=77f64f103d';
+import {createPlayer} from './player.mjs?v=77f64f103d';
+import {createModel, parsed, itemsOf} from './model.mjs?v=77f64f103d';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=77f64f103d';
+import {store} from './store.mjs?v=77f64f103d';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=77f64f103d';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=77f64f103d';
+import {createReads} from './reads.mjs?v=77f64f103d';
+import {createVoiceControl} from './voicecontrol.mjs?v=77f64f103d';
+import {createDictation} from './dictation.mjs?v=77f64f103d';
+import {rankTopics} from './grammar.mjs?v=77f64f103d';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=77f64f103d';
 
-const BUILD = 'v2.0-94561ebd3e';
+const BUILD = 'v2.0-77f64f103d';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -936,6 +936,7 @@ function sendStep(tag, fields, a, b) {
     else if (kind === 'state') localState(findLocal(f[0]), f[1]);
     else if (kind === 'timer') { clearTimeout(sendTimer); sendTimer = setTimeout(() => sendStep(1, [], Number(zulip.isOnline())), Number(f[0])); }
     else if (kind === 'persist') saveOutbox();
+    else if (kind === 'expired') log('send', `${f[0]}: ${f[1] === 'budget' ? 'out of time, failed (tap to retry)' : 'no answer to the ' + f[1] + ' in time'}`);
   }
 }
 function localState(l, name) {
@@ -1078,8 +1079,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=94561ebd3e'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=94561ebd3e'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=77f64f103d'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=77f64f103d'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1308,7 +1309,7 @@ if (handoff) {
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${pausedItem ? `; paused at ${pausedItem.msgId}:${pausedItem.idx}` : ''}`);
 }
-window.__voice = {resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current};
+window.__voice = {sendLocal: (text, items) => sendLocal(text, items), sendTick: () => sendStep(1, [], Number(zulip.isOnline())), resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current};
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
   const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !userHold;

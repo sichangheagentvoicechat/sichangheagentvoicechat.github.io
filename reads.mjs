@@ -1,5 +1,5 @@
 /** Read flags: marked locally at once, queued (persisted) and flushed to Zulip; survives reloads and offline periods. */
-import {READ} from './vcore.mjs?v=94561ebd3e';
+import {READ} from './vcore.mjs?v=77f64f103d';
 const KEY = 'voice2-readq';
 
 export function createReads({zulip, model, store, onChange, policy}) {
