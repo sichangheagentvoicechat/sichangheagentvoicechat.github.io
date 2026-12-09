@@ -1,6 +1,6 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=f93585e7e8';
+import {t} from './i18n.mjs?v=94561ebd3e';
 const LOG_ENCODED_MAX = 8500;   // the encoded text of one part: the request message around it must stay under Zulip's 10000 characters
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;

@@ -3,8 +3,8 @@
  * Loaded lazily when voice control turns on; assets live in the hashed `kws-<hash>/` directory written by `build.mjs`.
  * The detector hears the microphone directly, so a start word pauses playback with no upload and no server round trip.
  */
-import {parseBpe, encodeBpe} from './bpe.mjs?v=f93585e7e8';
-import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=f93585e7e8';
+import {parseBpe, encodeBpe} from './bpe.mjs?v=94561ebd3e';
+import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=94561ebd3e';
 const KWS_BASE = './kws-5548c69498/';   // build.mjs rewrites this to the hashed asset directory
 const THRESHOLD = 0.25;   // tuned in research-kws: 41/42 clips, no false hit in 35 minutes of agent speech
 
