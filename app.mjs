@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=bf4906e05b';
-import {createLatency} from './latency.mjs?v=bf4906e05b';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=bf4906e05b';
-import {createVoice} from './voice.mjs?v=bf4906e05b';
-import {createSender, createReadPolicy, createPlan, appPolicy, READ} from './vcore.mjs?v=bf4906e05b';
-import {createPlayer} from './player.mjs?v=bf4906e05b';
-import {createModel, parsed, itemsOf} from './model.mjs?v=bf4906e05b';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=bf4906e05b';
-import {store} from './store.mjs?v=bf4906e05b';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=bf4906e05b';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=bf4906e05b';
-import {createReads} from './reads.mjs?v=bf4906e05b';
-import {createVoiceControl} from './voicecontrol.mjs?v=bf4906e05b';
-import {createDictation} from './dictation.mjs?v=bf4906e05b';
-import {rankTopics} from './grammar.mjs?v=bf4906e05b';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=bf4906e05b';
+import {createLog} from './log.mjs?v=b822bd408c';
+import {createLatency} from './latency.mjs?v=b822bd408c';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=b822bd408c';
+import {createVoice} from './voice.mjs?v=b822bd408c';
+import {createSender, createReadPolicy, createPlan, appPolicy, READ} from './vcore.mjs?v=b822bd408c';
+import {createPlayer} from './player.mjs?v=b822bd408c';
+import {createModel, parsed, itemsOf} from './model.mjs?v=b822bd408c';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=b822bd408c';
+import {store} from './store.mjs?v=b822bd408c';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=b822bd408c';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=b822bd408c';
+import {createReads} from './reads.mjs?v=b822bd408c';
+import {createVoiceControl} from './voicecontrol.mjs?v=b822bd408c';
+import {createDictation} from './dictation.mjs?v=b822bd408c';
+import {rankTopics} from './grammar.mjs?v=b822bd408c';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=b822bd408c';
 
-const BUILD = 'v2.0-bf4906e05b';
+const BUILD = 'v2.0-b822bd408c';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -272,7 +272,7 @@ async function loadTopics(unreadByTopic) {
 }
 
 async function onInit(state, isResync) {
-  if (cfg.relayStreamId) voice.backfill();
+  if (cfg.relayStreamId) { voice.backfill(); voice.catchUp(); }   // results posted while the queue was being re-registered
   const unread = new Map(), idsByTopic = new Map();
   await loadChannels();
   // the human's own messages are never unread: Zulip lists them as unread when posted through the API without read_by_sender; ids carry no sender, so ask for them when a topic's sender_ids includes the human
@@ -1049,8 +1049,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=bf4906e05b'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=bf4906e05b'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=b822bd408c'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=b822bd408c'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1123,15 +1123,18 @@ async function sendLog(label) {
   const text = log.text() + '\n--- status ---\n' + debugStatus();
   const r = await voice.sendLog(label, text);
   log('app', `log ${r.ok ? 'sent' : 'NOT sent, kept for the next connection'} (${label}): ${r.ok ? 'ok' : r.error}`);
-  if (!r.ok) store.set('voice2-unsent-log', {label, text: text.slice(-18000), at: Date.now()}); else store.set('voice2-unsent-log', null);
+  // the kept text is the same text, so its parts are the same and a retry resumes after the delivered ones
+  if (!r.ok) store.set('voice2-unsent-log', {label, text: text.slice(-18000), at: Date.now(), done: r.done ?? 0, tries: 0}); else store.set('voice2-unsent-log', null);
   return r;
 }
+const KEPT_LOG_TRIES = 5;
 async function sendKeptLog() {
   const kept = store.get('voice2-unsent-log', null);
   if (!kept || !cfg.relayStreamId) return;
   store.set('voice2-unsent-log', null);
-  const r = await voice.sendLog(`unsent from ${new Date(kept.at).toISOString()}: ${kept.label}`, kept.text);
-  if (!r.ok) store.set('voice2-unsent-log', kept); else log('app', 'a log kept from an earlier failure was sent');
+  if ((kept.tries ?? 0) >= KEPT_LOG_TRIES) { log('app', `a kept log was dropped after ${KEPT_LOG_TRIES} tries`); return; }
+  const r = await voice.sendLog(`unsent from ${new Date(kept.at).toISOString()}: ${kept.label}`, kept.text, kept.done ?? 0);
+  if (!r.ok) store.set('voice2-unsent-log', {...kept, done: Math.max(kept.done ?? 0, r.done ?? 0), tries: (kept.tries ?? 0) + 1}); else log('app', 'a log kept from an earlier failure was sent');
 }
 setInterval(() => { if (events.info().state === 'live') sendKeptLog(); }, 30000);
 $('dbg-send').onclick = async () => toast((await sendLog('manual')).ok ? t('toast.sent') : t('toast.sendFailed'));

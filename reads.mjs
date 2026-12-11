@@ -1,5 +1,5 @@
 /** Read flags: marked locally at once, queued by the core (`../core/src/flags.rs`: batching, one request in flight, retry, what survives a reload) and sent to Zulip. */
-import {READ, FLAGQ, createFlagQueue} from './vcore.mjs?v=bf4906e05b';
+import {READ, FLAGQ, createFlagQueue} from './vcore.mjs?v=b822bd408c';
 const KEY = 'voice2-readq';
 
 export function createReads({zulip, model, store, onChange, policy, core}) {
