@@ -1,5 +1,5 @@
 /** Conversation state (pure data, no DOM, no network): messages per topic, unread, play queues. */
-import {parseAgentMessage, messageChunks} from './text.mjs?v=2038190810';
+import {parseAgentMessage, messageChunks} from './text.mjs?v=f11fe97b35';
 
 const parsedCache = new WeakMap();
 
@@ -26,7 +26,9 @@ export function createModel({botId, humanId}) {
   const topics = new Map(); let priorities = {}, closed = new Set(), keep = () => false;
   const loaded = new Set();
   const unreadIds = new Map();   // topic -> ids the server listed as unread at registration, kept current by flag events (counts for topics whose history is not loaded)
-  const isAgent = m => m.sender_id === botId;
+  // Every sender but the human is an agent: each machine posts with its own bot (oak's bot was shown as the human's).
+  // 🧑 "The voice app displays oak messages as mine"
+  const isAgent = m => humanId != null ? m.sender_id !== humanId : m.sender_id === botId;
   const topicInfo = name => { let t = topics.get(name); if (!t) { t = {name, maxId: 0, unread: 0}; topics.set(name, t); } return t; };
 
   return {
