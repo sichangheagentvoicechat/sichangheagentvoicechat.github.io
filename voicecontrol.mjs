@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=3686df975b';
-import {createKeywordSpotter} from './kws.mjs?v=3686df975b';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=3686df975b';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=3686df975b';
-import {itemsOf} from './model.mjs?v=3686df975b';
-import {$, toast} from './chrome.mjs?v=3686df975b';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=3686df975b';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=3686df975b';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=09d3c30930';
+import {createKeywordSpotter} from './kws.mjs?v=09d3c30930';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=09d3c30930';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=09d3c30930';
+import {itemsOf} from './model.mjs?v=09d3c30930';
+import {$, toast} from './chrome.mjs?v=09d3c30930';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=09d3c30930';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=09d3c30930';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -303,6 +303,8 @@ export function createVoiceControl(ctx) {
     let r = await voice.stt(blob, prompt, !(b & (STATE.session | STATE.choice)), {patient: !!meta.final || (!meta.piece && sessionOpen()), lang: getLang() !== 'zh' && !reply ? 'en' : undefined});
     // 🧑 "if the front end. Detects something like the start words. But confidence is low. Then. We should request the backend to do it again. And confirm."
     if (r.ok && standby && (r.noSpeechProb > 0.6 || r.avgLogprob < -1.0) && Date.now() - lastHitAt < 3000) { log('vc', 'local start-word hit with low server confidence; retrying backend transcription'); const retry = await voice.stt(blob, undefined, true); if (retry.ok) r = retry; }
+    // 🧑 2026-12-13 "The web app currently eats my input": a network blip on the upload dropped a reply clip (log 03:23:38); retry a final clip twice before giving up
+    for (let i = 0; !r.ok && final && i < 2; i++) { log('vc', `stt failed: ${r.error}; retry ${i + 1}`); await new Promise(res => setTimeout(res, 1500 * (i + 1))); r = await voice.stt(blob, prompt, !(b & (STATE.session | STATE.choice)), {patient: true, lang: getLang() !== 'zh' && !reply ? 'en' : undefined}); }
     if (!r.ok) { log('vc', `stt failed: ${r.error}`); if (final) { failed.push(utt); vs(TAG.failed, '', utt); } return; }   // a failed refresh is only a missed preview
     if (meta.piece && meta.piece.seq <= 1 && !final && (meta.speechMs ?? 0) < 1000 && r.text.trim().length <= 4) { log('vc', `dropped a short first preview "${r.text.trim()}"`); return; }   // noise before the words
     // An on-device phrase only speeds a command up: the whole clip is always transcribed, and only a transcript that is just that phrase again is not run twice.
