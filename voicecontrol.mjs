@@ -8,14 +8,14 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=f11fe97b35';
-import {createKeywordSpotter} from './kws.mjs?v=f11fe97b35';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=f11fe97b35';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=f11fe97b35';
-import {itemsOf} from './model.mjs?v=f11fe97b35';
-import {$, toast} from './chrome.mjs?v=f11fe97b35';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=f11fe97b35';
-import {createVoiceCore, TAG, KW, TIMERS, STATE} from './vcore.mjs?v=f11fe97b35';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=40c974d58c';
+import {createKeywordSpotter} from './kws.mjs?v=40c974d58c';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=40c974d58c';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=40c974d58c';
+import {itemsOf} from './model.mjs?v=40c974d58c';
+import {$, toast} from './chrome.mjs?v=40c974d58c';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=40c974d58c';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=40c974d58c';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -24,12 +24,12 @@ const PIECE_MAX_CALLS_PER_MIN = 30, PIECE_TIGHT_CALLS_PER_MIN = 15;   // live re
 const UPLOADS_PER_MIN = 8, EMPTY_RUN_BACKOFF = 3, BACKOFF_MS = 60000;
 const NOISE_SNIPPET_MAX_MS = 5000;
 const EN_HINT = 'The speaker is talking in English.';   // names no control word, so noise cannot echo one back
-const EARCON_KIND = {ready: 'ready', command: 'command', done: 'done', cancel: 'cancel', empty: 'empty', tick: 'tick', pulse_input: 'pulseInput', pulse_command: 'pulseCommand', error: 'error', nothing: 'nothing', updated: 'updated', interrupted: 'interrupted', disconnected: 'disconnected', limited: 'limited', notice: 'notice', reload: 'reload'};
+const EARCON_KIND = {ready: 'ready', command: 'command', done: 'done', cancel: 'cancel', empty: 'empty', tick: 'tick', pulse_input: 'pulseInput', pulse_command: 'pulseCommand', error: 'error', nothing: 'nothing', updated: 'updated', interrupted: 'interrupted', disconnected: 'disconnected', limited: 'limited', notice: 'notice', reload: 'reload', end: 'end'};
 const COMMAND_TAGS = {POSITIVE: 'positive', NEGATIVE: 'negative', NUMBER_ONE: 'number one', NUMBER_TWO: 'number two', NUMBER_THREE: 'number three', CANCEL: 'cancel', SKIP_FORWARD: 'skip forward', SKIP_BACKWARD: 'skip backward'};
 
 /**
  * ctx: {core (WASM exports), store, log, lat, player, zulip, voice, model, current(), topicOf(key), draft (textarea), autosize(), saveDraft(), dictating(),
- *       maybeAutoplay(), resumeAfterPause(), holdPlayback(on), switchTopic(topic, confirmed), switchBack(), switchNextUnread(), navigate(nav), sendLocal(text, items), sendLog(label), onClip, onLevel}
+ *       autoplay(), maybeAutoplay(), resumeAfterPause(), holdPlayback(on), switchTopic(topic, confirmed), switchBack(), switchNextUnread(), navigate(nav), sendLocal(text, items), sendLog(label), onClip, onLevel}
  */
 export function createVoiceControl(ctx) {
   const {store, log, player, zulip, voice, model, draft} = ctx;
@@ -48,7 +48,7 @@ export function createVoiceControl(ctx) {
   const commandWord = () => internalWord('command');
   const cancelWord = () => internalWord('cancel');
   const pushConfig = () => vs(TAG.config, ['start', 'command', 'end', 'cancel'].map(r => `${r}=${internalWord(r)}`).concat([
-    `zh=${Object.entries(zhWords()).map(([r, w]) => `${ROLE_TOKEN[r]}:${w}`).join(';')}`, `chinese_ui=${getLang() === 'zh' ? 1 : 0}`, 'autoplay=1',
+    `zh=${Object.entries(zhWords()).map(([r, w]) => `${ROLE_TOKEN[r]}:${w}`).join(';')}`, `chinese_ui=${getLang() === 'zh' ? 1 : 0}`, `autoplay=${ctx.autoplay() ? 1 : 0}`,   // 🧑 "switching threads would play some of the message even when autoplay is off": always 1 made the core's settle play after every switch
     `switch_confirm=${store.get('voice2-switch-confirm', false) ? 1 : 0}`, `long_silence_ms=${Number(store.get('voice2-long-silence-s', LONG_SILENCE_DEFAULT_S)) * 1000}`]).join('\n'));
 
   // ---- state kept here: I/O only ----
@@ -106,7 +106,7 @@ export function createVoiceControl(ctx) {
       case 'read_from': ctx.readFrom(act.id, act.chunk); break;
       case 'pause': if (['playing', 'loading'].includes(player.position().status)) player.pause(); break;
       case 'sound': playSound(act); break;
-      case 'stop_sound': player.stopSay(); player.ambient(false); recorder.unmute(); if (currentSound) { const id = currentSound; currentSound = null; setTimeout(() => vs(TAG.soundDone, '', id)); } break;
+      case 'stop_sound': if (currentSound) log('audio', `sound ${currentSound} stopped by the core`); player.stopSay(); if (player.ambientOn()) log('audio', 'waiting sound off'); player.ambient(false); recorder.unmute(); if (currentSound) { const id = currentSound; currentSound = null; setTimeout(() => vs(TAG.soundDone, '', id)); } break;
       case 'warm': log('vc', `warm ahead: ${act.names.join(', ')}`); player.warmSay(act.names.map(n => tr('say.nowOn', {name: readable(n)}))); player.warmChunks(act.names.map(n => ctx.warmItems?.(n) ?? [])); break;
       case 'flush': recorder.flush(); break;
       case 'capture_from': log('vc', `command clip starts where the command word ended (${act.ms}); the recorder's pre-roll holds it`); break;
@@ -151,8 +151,10 @@ export function createVoiceControl(ctx) {
   /** One sound at a time (the core serializes them); the microphone ignores speech while it plays, a keyword still interrupts it. */
   function playSound({id, earcon, say: prompt, announce, urgent, waiting}) {
     currentSound = id;
-    if (waiting) { player.ambient(true); return; }   // plays until the core's `stop_sound`
-    const done = ms => setTimeout(() => { if (currentSound === id) { currentSound = null; vs(TAG.soundDone, '', id); } }, ms);
+    // 🧑 2026-12-13 "it doesn't play. starting indicator sound some of the times": every sound is logged when the core asks for it and when it ends, so a missing one shows
+    log('audio', `sound ${id}: ${waiting ? 'waiting' : earcon ? 'earcon ' + earcon : urgent ? 'urgent ' + urgent.topic : announce ? 'announce ' + announce : 'say ' + (prompt?.key ?? '')}`);
+    if (waiting) { log('audio', 'waiting sound on'); player.ambient(true); return; }   // plays until the core's `stop_sound`
+    const done = ms => setTimeout(() => { if (currentSound === id) { currentSound = null; log('audio', `sound ${id} ended`); vs(TAG.soundDone, '', id); } }, ms);
     if (urgent) {   // 🧑 2026-12-02 "the urgent notice plays over my own speech": the core releases it only in standby while the human is silent; this only plays it (three high beeps, then the topic when voice control is on)
       const beeps = EARCON_NOTES.limited.length * EARCON_NOTE_S * 1000;
       player.earcon(EARCON_NOTES.limited, EARCON_NOTE_S);
@@ -166,9 +168,11 @@ export function createVoiceControl(ctx) {
       recorder.beep(kind); done(notes.length * EARCON_NOTE_S * 1000 + 150); return;
     }
     const text = announce ? tr('say.nowOn', {name: announce}) : promptText(prompt);
-    if (!text) { done(0); return; }
+    // 🧑 indicator sounds "sometimes disappear": speech that could not be made or played falls back to the notice tone, so a notice is never silent
+    const tone = () => { if (currentSound !== id) return; log('audio', `spoken ${prompt?.key ?? 'announce'} not played: notice tone instead`); recorder.beep('notice'); done(EARCON_NOTES.notice.length * EARCON_NOTE_S * 1000 + 150); };
+    if (!text) { tone(); return; }
     recorder.muteFor(2500 + text.length * 70, true);
-    player.say(text).then(ms => { recorder.muteFor(ms || 0, true); done((ms || 0) + 150); }, () => done(0));
+    player.say(text).then(ms => { if (!ms) { tone(); return; } recorder.muteFor(ms, true); done(ms + 150); }, tone);
   }
   const say = text => { if (text) player.say(text); };
 
@@ -266,6 +270,7 @@ export function createVoiceControl(ctx) {
     emptyRun = useful ? 0 : emptyRun + 1;
     if (emptyRun >= EMPTY_RUN_BACKOFF && Date.now() > backoffUntil) { backoffUntil = Date.now() + BACKOFF_MS; recorder.setBackoff(true); keepNoise(blob, ms); log('vc', `noisy room: ${emptyRun} useless clips in a row, stricter detection for 60 s`); setTimeout(() => { recorder.setBackoff(false); emptyRun = 0; }, BACKOFF_MS); }
   }
+  let startPolicy = null;
   async function onCommandClip(blob, meta = {}) {
     if (ctx.dictating() || (suspended() && !sessionOpen())) return;
     const standby = !(bits() & (STATE.session | STATE.choice));
@@ -285,9 +290,10 @@ export function createVoiceControl(ctx) {
       // 🧑 "it's very difficult to trigger command mode": during playback the spotter often misses the keyword; a short clip then still goes to the server (at most 6 a minute).
       const playing = ['playing', 'loading'].includes(player.position().status), noHit = kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500;
       while (serverChecks.length && serverChecks[0] < Date.now() - 60000) serverChecks.shift();
-      const sized = (meta.speechMs ?? 0) >= 300 && (meta.speechMs ?? 0) <= 3000;
-      if (noHit && sized && serverChecks.length < 6) { serverChecks.push(Date.now()); log('vc', `start-word clip with no local keyword${playing ? ' during playback' : ''}: checking on the server`); }   // 🧑 2026-12-02 "command mode often doesn't trigger": a short clip is checked on the server also when nothing plays
-      else if (noHit && !emptyGrace()) { log('vc', 'start-word clip with no local keyword: not uploaded'); vs(TAG.failed, '', utt); return; }
+      // the core decides (`app.rs` `start_clip`): never a server check for a clip recorded over our own waiting sound (its echo spent the checks: 🧑 2026-12-10 "It randomly got rid of my input")
+      const waiting = player.ambientOn(), what = (startPolicy ??= appPolicy(ctx.core)).startClip({noHit, waiting, emptyGrace: emptyGrace()}, meta.speechMs ?? 0, serverChecks.length);
+      if (what === 'check') { serverChecks.push(Date.now()); log('vc', `start-word clip with no local keyword${playing ? ' during playback' : ''}: checking on the server`); }   // 🧑 2026-12-02 "command mode often doesn't trigger": a short clip is checked on the server also when nothing plays
+      else if (what === 'drop') { log('vc', `start-word clip with no local keyword${waiting ? ' over the waiting sound' : ''}: not uploaded`); vs(TAG.failed, '', utt); return; }
       startWordUploads = startWordUploads.filter(t => Date.now() - t < 60000);
       if (startWordUploads.length >= UPLOADS_PER_MIN || zulip.rateLimitedForMs() > 0) { log('vc', `dropped a clip without uploading (${startWordUploads.length} uploads this minute)`); vs(TAG.failed, '', utt); return; }
       startWordUploads.push(Date.now());
@@ -368,9 +374,15 @@ export function createVoiceControl(ctx) {
     hear: {keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { voiceControl = true; vs(TAG.voiceOn, '', 1); }, onset: utt => vs(TAG.onset, '', utt), failed: utt => vs(TAG.failed, '', utt)},
     sessionOpen,
     /** 🧑 2026-12-06 "the core owns every sound": the app asks for an earcon (`updated`, `interrupted`, `disconnected`, `limited`, `nothing`, `error`, `tick`, ...) and the core queues, drops or plays it. */
-    cue: kind => vs(TAG.cue, kind),
-    /** The app is waiting for audio (loading, offline): the core plays the waiting sound while the line is otherwise empty and the human is silent. */
-    waiting: on => vs(TAG.waiting, '', on ? 1 : 0),
+    cue: kind => vs(TAG.cue, kind),   // spoken by the core: `upload_failed`, `transcribe_failed`, `no_previous`, `no_other`, `nothing`, `updated`, `limited`, ...; `interrupted` throttled by the core; `error` plays nothing
+    /** The reading's audio is loading or retrying (or no longer): the core starts the waiting sound after 150 ms, never offline, in a session, while dictating or over speech. */
+    loading: on => vs(TAG.loading, '', on ? 1 : 0),
+    /** The connection is `live`, `retrying` or `offline`: the core says "Connection lost." once (then silence) and "Reconnected." */
+    conn: state => vs(TAG.connection, '', CONN[state] ?? CONN.retrying),
+    /** The reading ran out by itself: the core plays the end beep (not in a session). */
+    queueEnd: () => vs(TAG.queueEnd),
+    /** Autoplay was switched: the core's own resume after a switch follows it (a voice "play" still plays). */
+    autoplayChanged: () => pushConfig(),
     /** An agent message arrived in the thread shown: the core knows by its ids whether it replaces a deleted one (then it answers `read_from`). */
     messageArrived: m => vs(TAG.message, '', 1, m.id, m.sender_id),
     /** 🧑 "Playback cuts off mid-message while reading an agent's reply.": message `id` of `sender` was deleted while its chunk `chunk` was read; the app stopped its speech. The core waits for a replacement, then reads it from that chunk or reads on. */

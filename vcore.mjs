@@ -5,9 +5,10 @@
 const RS = '\x1e', US = '\x1f', GS = '\x1d';
 const enc = new TextEncoder(), dec = new TextDecoder();
 
-export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26};
+export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29};
+export const CONN = {live: 0, retrying: 1, offline: 2};
 export const KW = {ATTENTION: 0, POTATO: 1, TORNADO: 2, TOMATO: 3};
-export const TIMERS = ['empty', 'end', 'command', 'choice', 'verify', 'pulse'];
+export const TIMERS = ['empty', 'end', 'command', 'choice', 'verify', 'pulse', 'play_ack', 'replace', 'loading'];   // by id (`timer_of` in ffi.rs); the shell runs any id it is given
 export const STATE = {session: 1, command: 2, suspended: 4, choice: 8, held: 16, sound: 32, replacing: 64};
 
 /** A prompt as `{key, args}` from its wire form `key GS arg GS arg ...`. */
@@ -84,21 +85,6 @@ export function createSender(core) {
   };
 }
 
-/** The mark-read policy (`../core/src/reads.rs`): `(tag, {id, thread, read, at, text})` -> the ids to flag read. Tags are documented at `rd_step` in `../core/src/ffi.rs`. */
-export const READ = {known: 0, arrived: 1, deleted: 2, heard: 3, past: 4, hand: 5, sent: 6, remote: 7, unmarked: 8, own: 9, catchUp: 10};
-export function createReadPolicy(core) {
-  const h = core.rd_new();
-  const policy = (tag, {id = 0, thread = 0, read = false, at = 0, text = ''} = {}) => {
-    const bytes = enc.encode(text);
-    let ptr = 0;
-    if (bytes.length) { ptr = core.vs_alloc(bytes.length); new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes); }
-    const n = core.rd_step(h, tag, ptr, bytes.length, id, thread, read ? 1 : 0, at);
-    if (bytes.length) core.vs_free(ptr, bytes.length);
-    return n ? dec.decode(new Uint8Array(core.memory.buffer, core.rd_out(), n)).split(' ').map(Number) : [];
-  };
-  policy.anchor = () => { const a = core.rd_anchor(h); return Number.isNaN(a) ? null : a; };
-  return policy;
-}
 /** Runs `fn(ptr, len)` on `text` copied into the core's memory. */
 function withText(core, text, fn) {
   const bytes = enc.encode(text);
@@ -128,17 +114,81 @@ export function createPlan(core) {
   };
 }
 
-/** Batching of the read-flag requests (`../core/src/flags.rs`). `step(tag, ids, ok)` -> `{send, wakeMs, persist}`. */
-export const FLAGQ = {add: 0, tick: 1, flush: 2, sent: 3, forget: 4, restore: 5};
-export function createFlagQueue(core) {
-  const h = core.fq_new();
+/** The core's saved lines (`nav_step` `W`) from what a build before it stored: `voice2-pos`, `voice2-last` (`{topic, msgId, idx}`), `voice2-wm:<topic>` (`{msgId, idx}` by topic). */
+export function navFromLegacy(pos, last, wmByTopic = {}) {
+  const esc = k => k.replace(/[% \t\r\n]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')) || '%';
+  const at = p => p && Number.isFinite(p.msgId) ? `${p.msgId} ${p.idx ?? 0}` : '- -';
+  const topics = new Set([pos?.topic, last?.topic, ...Object.keys(wmByTopic)].filter(Boolean));
+  return [...topics].map(t => { const p = pos?.topic === t ? pos : null; return `${esc(t)} ${at(p)} 0 ${at(p)} ${at(last?.topic === t ? last : null)} ${at(wmByTopic[t])}\n`; }).join('');
+}
+
+/**
+ * Playback position and next target (`../core/src/nav.rs`): the core keeps where listening stopped in each thread (the resume chunk and ms, the chunk heard last,
+ * the forward-only watermark, a skip burst); the app reports what the audio does and asks what to play. `key` is the thread.
+ * Answers: `{play: {seekMs, queue: [{msgId, idx}]}, target: {msgId, idx, ms}, end, noEarlier, nothing, hand: ids, heard: ids, persist: text|null}`.
+ */
+export function createNav(core, now = () => performance.now()) {
+  const h = core.nav_new();
+  const run = (head, key = '', body = null) => withText(core, [head, key, ...(body === null ? [] : [body])].join('\n'), (p, n) => readOut(core, core.nav_out, core.nav_step(h, p, n, now())));
+  const parse = text => {
+    const o = {play: null, target: null, end: false, noEarlier: false, nothing: false, hand: [], heard: [], persist: null};
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const f = lines[i].split(' ');
+      if (f[0] === 'Play') { o.play = {seekMs: +f[1], queue: []}; while (/^\d+ \d+$/.test(lines[i + 1] ?? '')) { const [msgId, idx] = lines[++i].split(' ').map(Number); o.play.queue.push({msgId, idx}); } }
+      else if (f[0] === 'Target') o.target = {msgId: +f[1], idx: +f[2], ms: +f[3]};
+      else if (f[0] === 'End') o.end = true;
+      else if (f[0] === 'NoEarlier') o.noEarlier = true;
+      else if (f[0] === 'Nothing') o.nothing = true;
+      else if (f[0] === 'Hand' || f[0] === 'Heard') o[f[0].toLowerCase()] = f.slice(1).map(Number);
+      else if (f[0] === 'Persist') { o.persist = lines.slice(i + 1).join('\n'); break; }
+    }
+    return o;
+  };
   return {
-    step(tag, ids = [], ok = false) {
-      const n = withText(core, ids.join(' '), (p, len) => core.fq_step(h, tag, p, len, ok ? 1 : 0, Date.now()));
-      const [send, wake, persist] = readOut(core, core.fq_out, n).split('\n'), nums = t => t.split(' ').filter(Boolean).map(Number);
-      return {send: nums(send), wakeMs: wake === '-' ? null : Number(wake), persist: nums(persist)};
+    /** The thread's messages: `[{id, mine, read, chunks}]`. */
+    msgs: (key, msgs) => run('M', key, msgs.map(m => `${m.id} ${m.mine ? 1 : 0} ${m.read ? 1 : 0} ${m.chunks}`).join('\n')),
+    /** An event: `S id idx` started, `P ms`, `Z` paused, `X` moved, `E id idx` heard to its end, `Q` ran out, `H` stopped, `D id` deleted. */
+    event: (key, head) => parse(run(head, key)),
+    /** A request: `F id idx`, `N whole dir count restart anchor defer`, `L`, `G`, `U`, `A`, `C`. */
+    ask: (key, head) => parse(run(head, key)),
+    /** The chunk a reading of `key` was cut off in, its message unread (`{msgId, idx}` or null); changes nothing. */
+    cut: key => { const m = /^Cut (\d+) (\d+)/.exec(run('I', key)); return m ? {msgId: +m[1], idx: +m[2]} : null; },
+    dump: () => parse(run('W')).persist ?? '',
+    restore: blob => { if (blob) run('R', '', blob); },
+  };
+}
+
+/** The read state (`../core/src/read.rs`: which ids are read and when the flag request goes out, one owner). Tags are documented at `rs_step` in `../core/src/ffi.rs`.
+ * `step(tag, {id, thread, read, at, text, ids, ok})` -> `{read, send, wakeMs, persist, anchor}`. */
+export const READ = {known: 0, arrived: 1, deleted: 2, heard: 3, past: 4, hand: 5, sent: 6, remote: 7, unmarked: 8, own: 9, catchUp: 10, started: 11, tick: 12, flush: 13, answered: 14, forget: 15, restore: 16};
+export function createReadState(core) {
+  const h = core.rs_new();
+  const nums = t => t.split(' ').filter(Boolean).map(Number);
+  return {
+    step(tag, {id = 0, thread = 0, read = false, at = 0, text = '', ids = null, ok = false} = {}) {
+      const n = withText(core, ids ? ids.join(' ') : text, (p, len) => core.rs_step(h, tag, p, len, id, thread, (read || ok) ? 1 : 0, at, Date.now()));
+      const [r, send, wake, persist, anchor] = readOut(core, core.rs_out, n).split('\n');
+      return {read: nums(r), send: nums(send), wakeMs: wake === '-' ? null : Number(wake), persist: nums(persist), anchor: anchor === '-' ? null : Number(anchor)};
     },
-    ours: id => core.fq_ours(h, id, Date.now()) === 1,
+    ours: id => core.rs_ours(h, id, Date.now()) === 1,
+  };
+}
+
+/** The play/pause tap machine (`../core/src/tap.rs`): the human's hold, the play tap's override, what a tap or the connection coming back does. Tags and codes: `tap_step` in `../core/src/ffi.rs`. */
+export const TAP = {tap: 0, feed: 1, mediaPause: 2, mediaPlay: 3, hold: 4, started: 5, inputOpen: 6, reconnected: 7, restore: 8};
+export const TAP_ACT = ['nothing', 'heldByInput', 'pause', 'resume', 'resumeGated', 'retry', 'playThread', 'playTapped', 'seek', 'sayLoading', 'sayWaitConn', 'sayStillLoading'];
+const TAP_STATUS = {idle: 0, loading: 1, playing: 2, paused: 3, error: 4, blocked: 5};
+export function createTap(core) {
+  const h = core.tap_new();
+  return {
+    /** `seen`: {status, inputOpen, online, browserOnline, pausedAcrossSwap, onSentence, sentenceIsNow, onMessage, on} -> the act's name. */
+    step(tag, seen = {}) {
+      const bits = ['inputOpen', 'online', 'browserOnline', 'pausedAcrossSwap', 'onSentence', 'sentenceIsNow', 'onMessage', 'on'].reduce((b, k, i) => b | (seen[k] ? 1 << i : 0), 0);
+      return TAP_ACT[core.tap_step(h, tag, TAP_STATUS[seen.status] ?? 0, bits, Date.now())];
+    },
+    hold: () => core.tap_hold(h) === 1,
+    force: () => core.tap_force(h) === 1,
   };
 }
 
@@ -166,9 +216,33 @@ export const appPolicy = core => {
       const r = withText(core, parts.map(p => CLIP[p.state]).join(''), (p, n) => core.dict_finish(p, n, (stopping ? 1 : 0) | (sendAfter ? 2 : 0) | (draftHasText ? 4 : 0) | (wasPlaying ? 8 : 0)));
       return r === 0 ? null : {offerRetry: !!(r & 2), send: !!(r & 4), then: THEN[r >> 3]};
     },
+    /** A new agent message in the thread shown (`app_arrival`): 'nothing' | 'heard' | 'later' | 'banner' | 'append' | 'start'. */
+    arrival: c => ARRIVAL[core.app_arrival(ARRIVAL_BITS.reduce((b, k, i) => b | (c[k] ? 1 << i : 0), 0))],
+    /** A start-word clip with or without an on-device keyword: 'upload' | 'check' | 'drop' (`app_start_clip`). */
+    startClip: ({noHit, waiting, emptyGrace}, speechMs, checksLastMin) => ['upload', 'check', 'drop'][core.app_start_clip((noHit ? 1 : 0) | (waiting ? 2 : 0) | (emptyGrace ? 4 : 0), speechMs, checksLastMin)],
     sendNow: (hasContent, wasPlaying) => THEN[core.dict_send_now(hasContent ? 1 : 0, wasPlaying ? 1 : 0)],
     /** ms to wait before the next transcription try after `failed` failures (1, 2, ...); null: give up. */
     clipRetryMs: failed => { const ms = core.dict_retry_ms(failed); return ms < 0 ? null : ms; },
   };
 };
 const CLIP = {pending: '0', done: '1', failed: '2'}, THEN = ['nothing', 'resume', 'autoplay'];
+const ARRIVAL_BITS = ['hasItems', 'speaking', 'blocked', 'autoplay', 'hereRunning', 'otherManual', 'unlocked'], ARRIVAL = ['nothing', 'heard', 'later', 'banner', 'append', 'start'];
+
+/** `[switch: TASK]` lines in agent messages (`../core/src/directive.rs`): when one fires and which ids already acted. Each call returns `{switch: {to, id} | null, persist: ids | null}`. */
+export function createDirectives(core) {
+  const h = core.dir_new();
+  const run = (tag, id = 0, text = '', bits = 0) => {
+    const [first, second] = withText(core, text, (p, n) => readOut(core, core.dir_out, core.dir_step(h, tag, id, p, n, bits))).split('\n');
+    const tab = first.indexOf('\t');
+    return {switch: tab < 0 ? null : {id: Number(first.slice(0, tab)), to: first.slice(tab + 1)}, persist: second === '-' || second === undefined ? null : second.split(' ').filter(Boolean).map(Number)};
+  };
+  return {
+    arrived: (id, to, {items, read, idle}) => run(0, id, to ?? '', (items ? 1 : 0) | (read ? 2 : 0) | (idle ? 4 : 0)),
+    ended: (id, to, wasUnread) => run(1, id, to ?? '', wasUnread ? 1 : 0),
+    idle: read => run(2, 0, '', read ? 1 : 0),
+    switched: () => run(3),
+    restore: ids => run(4, 0, ids.join(' ')),
+    /** the message a pending directive waits for, or null */
+    waits: () => { const id = core.dir_waits(h); return id < 0 ? null : id; },
+  };
+}

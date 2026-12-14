@@ -6,8 +6,8 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=f11fe97b35';
-import {pace as createPace} from './vcore.mjs?v=f11fe97b35';
+import {speechLang} from './i18n.mjs?v=40c974d58c';
+import {pace as createPace} from './vcore.mjs?v=40c974d58c';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -219,7 +219,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     const before = status, beforeIndex = index, gen = core.pl_gen(h), ended = core.pl_ended(), started = core.pl_started();
     status = STATUSES[core.pl_status(h)]; index = items.length ? core.pl_index(h) : -1;
     if (status !== before) log('audio', `${before} -> ${status}${index >= 0 ? ' item ' + index : ''}${status === 'error' ? ' ' + error : ''}`);
-    if (status !== before || index !== beforeIndex || tag !== TICK) onStatus?.({status, index, error});
+    if (status !== before || index !== beforeIndex || tag !== TICK) onStatus?.({status, index, error, stopped: tag === STOP});   // `stopped`: the app stopped it (a switch, a skip past the end), it did not run out
     if (core.pl_pause_audio()) pauseAll();
     if (core.pl_interrupt()) {
       onInterrupt?.(tag === TICK ? 'stall' : tag === LOADED ? 'load-error' : tag === BROKEN ? 'stall' : 'play-rejected');
