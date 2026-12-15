@@ -1,22 +1,22 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=8b1ffa3608';
-import {createLatency} from './latency.mjs?v=8b1ffa3608';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=8b1ffa3608';
-import {createVoice} from './voice.mjs?v=8b1ffa3608';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=8b1ffa3608';
-import {createPlayer} from './player.mjs?v=8b1ffa3608';
-import {createModel, parsed, itemsOf} from './model.mjs?v=8b1ffa3608';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=8b1ffa3608';
-import {store} from './store.mjs?v=8b1ffa3608';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=8b1ffa3608';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=8b1ffa3608';
-import {createReads} from './reads.mjs?v=8b1ffa3608';
-import {createVoiceControl} from './voicecontrol.mjs?v=8b1ffa3608';
-import {createDictation} from './dictation.mjs?v=8b1ffa3608';
-import {rankTopics} from './grammar.mjs?v=8b1ffa3608';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=8b1ffa3608';
+import {createLog} from './log.mjs?v=5167ef81d2';
+import {createLatency} from './latency.mjs?v=5167ef81d2';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=5167ef81d2';
+import {createVoice} from './voice.mjs?v=5167ef81d2';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=5167ef81d2';
+import {createPlayer} from './player.mjs?v=5167ef81d2';
+import {createModel, parsed, itemsOf} from './model.mjs?v=5167ef81d2';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=5167ef81d2';
+import {store} from './store.mjs?v=5167ef81d2';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=5167ef81d2';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=5167ef81d2';
+import {createReads} from './reads.mjs?v=5167ef81d2';
+import {createVoiceControl} from './voicecontrol.mjs?v=5167ef81d2';
+import {createDictation} from './dictation.mjs?v=5167ef81d2';
+import {rankTopics} from './grammar.mjs?v=5167ef81d2';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=5167ef81d2';
 
-const BUILD = 'v2.0-8b1ffa3608';
+const BUILD = 'v2.0-5167ef81d2';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -1040,8 +1040,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=8b1ffa3608'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=8b1ffa3608'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=5167ef81d2'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=5167ef81d2'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1065,11 +1065,13 @@ function renderConn(info) {
   zulip.setOnline(!down, info.state === 'offline');
   document.body.classList.toggle('offline', down);
   // 🧑 "when we lose connection while playing ... play the loading sound, and as soon as we get a connection back, resume, unless that's cancelled"
+  // only a real outage ending revives failed sends: the connection reports "live" every poll and every 3 s, and a kick (a frozen page) goes live -> connecting -> live without being down;
+  // sending "online" on each of those turned a failed send back to "Sending..." within milliseconds, so the human never saw it fail or got a Retry button
+  if (info.state === 'live' && wasDown) sendStep(7, []);
   if (info.state === 'live' && wasDown) { const st = player.position().status, act = tap.step(TAP.reconnected, {status: st}); if (act !== 'nothing') log('audio', `connection back: ${act} (player ${st})`); doTap(act); }   // the core: resume unless the human holds it
   wasDown = down;
   $('net').hidden = !down && !zulip.rateLimitedForMs();
   $('net').textContent = zulip.rateLimitedForMs() ? t('net.limited', {s: Math.ceil(zulip.rateLimitedForMs() / 1000)}) : t('net.off');
-  if (info.state === 'live') sendStep(7, []);
   $('conn').dataset.state = info.state;
   $('conn-text').textContent = info.state === 'live' ? '' : info.state === 'offline' ? t('conn.offline') : t('conn.reconnecting');
   if (document.querySelector('#debug-sheet[open]')) renderDebug();
