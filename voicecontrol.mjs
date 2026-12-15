@@ -8,14 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=ceaaa7329d';
-import {createKeywordSpotter} from './kws.mjs?v=ceaaa7329d';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=ceaaa7329d';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=ceaaa7329d';
-import {itemsOf} from './model.mjs?v=ceaaa7329d';
-import {$, toast} from './chrome.mjs?v=ceaaa7329d';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=ceaaa7329d';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=ceaaa7329d';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=8b1ffa3608';
+import {createKeywordSpotter} from './kws.mjs?v=8b1ffa3608';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=8b1ffa3608';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=8b1ffa3608';
+import {$, toast} from './chrome.mjs?v=8b1ffa3608';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=8b1ffa3608';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=8b1ffa3608';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -366,7 +365,7 @@ export function createVoiceControl(ctx) {
     /** Where opening `name` goes (urgent-channel threads redirect to the agent's thread): the core's answer, or null. */
     redirect(name) { vs(TAG.threads, threadLines()); return vcore.redirect(name); },
     /** A switch happened (any way): the core clicks or says "Now on X", then reading follows. */
-    announceSwitch(topic) { vs(TAG.threads, threadLines()); vs(TAG.thread, topic, model.unreadAgentMessages(topic).some(m => itemsOf(m).length) ? 1 : 0); },
+    announceSwitch(topic) { vs(TAG.threads, threadLines()); vs(TAG.thread, topic, model.unreadAgentMessages(topic).length ? 1 : 0); },   // any unread, also one with nothing to say (an amh footer): the core then asks for autoplay, which marks it read (🧑 2026-12-14)
     /** The player's status changed: reading progress for the core. */
     playback(status) { if (status === 'playing' || status === 'loading') vs(TAG.chunkStarted); else vs(TAG.chunkEnded, '', 1); },
     /** An app swap: this version lets go of the microphone without closing it (the next one takes it from `kept`) and frees the spotter. */
