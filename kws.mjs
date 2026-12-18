@@ -5,7 +5,7 @@
  */
 import {parseBpe, encodeBpe} from './bpe.mjs?v=b2f8ca8800';
 import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=b2f8ca8800';
-const KWS_BASE = './kws-5548c69498/';   // build.mjs rewrites this to the hashed asset directory
+const KWS_BASE = './kws-93c3f30df1/';   // build.mjs rewrites this to the hashed asset directory
 const THRESHOLD = 0.25;   // tuned in research-kws: 41/42 clips, no false hit in 35 minutes of agent speech
 
 /** A spotter over the loaded model with `keywords` (one `PIECES [:boost] [#threshold] @TAG` per line). */
