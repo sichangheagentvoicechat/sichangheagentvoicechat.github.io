@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=1d22759104';
-import {createKeywordSpotter} from './kws.mjs?v=1d22759104';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=1d22759104';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=1d22759104';
-import {$, toast} from './chrome.mjs?v=1d22759104';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=1d22759104';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=1d22759104';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=17813be14b';
+import {createKeywordSpotter} from './kws.mjs?v=17813be14b';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=17813be14b';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=17813be14b';
+import {$, toast} from './chrome.mjs?v=17813be14b';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=17813be14b';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=17813be14b';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -56,6 +56,10 @@ export function createVoiceControl(ctx) {
   const pieceUtt = new Map();   // recorder piece id -> utterance id
   const timers = new Map(), blobs = new Map();   // core timer -> JS timer; utterance id -> its audio
   let failed = [], base = '', lastText = '', held = false, shown = 0;
+  /** The thread `base` is the draft of, and the drafts of threads the open reply was dictated in before a switch (a reply bound there by its end word goes there with that draft: `send`). */
+  let baseThread = null, basesLeft = {};
+  /** 🧑 2026-12-19 "It's eating my input": utterances whose speech began in an open reply; their clips are the reply's even when it was sent (by hand) before they were transcribed. */
+  const replyUtts = new Set();
   let lastHitAt = 0, lastLocalCommandMs = 0, localPhrases = new Map(), prebuildTimer = 0, bannerUntil = 0;
   let lastLocalText = '', startWordUploads = [], emptyRun = 0, backoffUntil = 0;
   const serverChecks = [];
@@ -70,12 +74,14 @@ export function createVoiceControl(ctx) {
   const setDraft = text => { draft.value = text; ctx.autosize(); };
 
   // ---- the core: events in, actions out ----
-  let dictatingSent = false;
+  let dictatingSent = false, hereSent = false;
   function vs(tag, text = '', a = 0, b = 0, c = 0, d = 0) {
+    // the core learns the thread shown at start (it hears of every switch after): a reply's end word binds the reply to it (`send`)
+    if (!hereSent && tag !== TAG.here) { let cur = null; try { cur = ctx.current?.(); } catch { /* the app is still starting */ } if (cur) { hereSent = true; vs(TAG.here, cur); } }
     // the core learns of typing or dictation by hand before any other event: an urgent notice arriving between two polls was spoken over it (WebKit, full run)
     if (tag !== TAG.dictating) { let d = dictatingSent; try { d = !!ctx.dictating(); } catch { /* the app is still starting */ } if (d !== dictatingSent) { dictatingSent = d; vs(TAG.dictating, '', d ? 1 : 0); } }
     const before = bits();
-    if (!(before & STATE.session)) base = draft.value;
+    if (!(before & STATE.session)) { base = draft.value; baseThread = ctx.current?.() ?? null; basesLeft = {}; }
     for (const act of vcore.step(tag, text, a, b, c, d)) perform(act);
     if (restoreBase) { restoreBase = false; setDraft(base); ctx.saveDraft(); }
     syncAfter(before);
@@ -90,13 +96,13 @@ export function createVoiceControl(ctx) {
     if (!(after & STATE.session)) { blobs.clear(); pieceUtt.clear(); }
     vcUi();
   }
-  const sendWithFailedAudio = text => {
+  const sendWithFailedAudio = (text, topic, b = base) => {
     const items = [];
-    if (base.trim()) items.push({text: base.trim()});
+    if (b.trim()) items.push({text: b.trim()});
     if (text) items.push({text});
     for (const u of failed) if (blobs.get(u)) items.push({blob: blobs.get(u)});
     failed = [];
-    ctx.sendLocal(text || '…', items);
+    ctx.sendLocal(text || '…', items, topic);
   };
   let restoreBase = false;
   function perform(act) {
@@ -111,7 +117,13 @@ export function createVoiceControl(ctx) {
       case 'capture_from': log('vc', `command clip starts where the command word ended (${act.ms}); the recorder's pre-roll holds it`); break;
       case 'draft': if (act.text) { lastText = act.text; setDraft([base.trim(), act.text].filter(Boolean).join(' ')); } else { lastText = ''; restoreBase = true; } break;
       case 'heard': { const el = document.getElementById('heard'); if (el) { el.textContent = '\u200e' + act.text.slice(-200); clearTimeout(el._t); el._t = setTimeout(() => { el.textContent = ''; }, 8000); } break; }
-      case 'send': restoreBase = false; setDraft(''); ctx.saveDraft(); sendWithFailedAudio(act.text); break;
+      case 'send': {
+        // 🧑 2026-12-19 "things get sent to the wrong thread": a reply whose end word was heard in another thread (the human clicked away while it was transcribed) goes there,
+        // with the draft that thread had; the box shown now is not touched
+        const to = act.thread && act.thread !== ctx.current?.() ? act.thread : null;
+        if (to) { const b = to === baseThread ? base : (basesLeft[to] ?? ''); delete basesLeft[to]; ctx.store.set('voice2-draft:' + to, ''); log('vc', `reply sent to ${to}, where it was dictated`); sendWithFailedAudio(act.text, to, b); break; }
+        restoreBase = false; setDraft(''); ctx.saveDraft(); sendWithFailedAudio(act.text); break;
+      }
       case 'switch': ctx.switchTopic(act.text, true); break;
       case 'switch_back': ctx.switchBack(); break;
       case 'switch_next': ctx.switchNextUnread(act.text); break;
@@ -238,6 +250,7 @@ export function createVoiceControl(ctx) {
   function onBarge() {
     if (ctx.dictating() || (suspended() && !sessionOpen())) return;
     lastOnsetUtt = ++utteranceCount;
+    if ((bits() & STATE.session) && !(bits() & STATE.command)) { replyUtts.add(lastOnsetUtt); if (replyUtts.size > 50) replyUtts.delete(replyUtts.values().next().value); }
     log('vc', `speech detected while ${player.position().status}${sessionOpen() ? ' (session open)' : ''}; on-device spotter ${kwsSpotter.ready() ? 'ready' : kwsSpotter.state().status}`);
     utterancePending = true; clearTimeout(utteranceTimer); utteranceTimer = setTimeout(utteranceDone, 6000);
     vs(TAG.onset, '', lastOnsetUtt);
@@ -274,9 +287,11 @@ export function createVoiceControl(ctx) {
   async function onCommandClip(blob, meta = {}) {
     if (ctx.dictating() || (suspended() && !sessionOpen())) return;
     meta = {...meta, endAt: Date.now()};   // the clip's window, for whether the waiting sound played during it (it may start again while we wait below)
-    const standby = !(bits() & (STATE.session | STATE.choice));
-    if (standby && kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500) { await new Promise(r => setTimeout(r, LATE_HIT_WAIT_MS)); if (ctx.dictating()) return; }   // 🧑 2026-11-26 a start word's hit arrived 0.1 s after its clip was dropped as keyword-less
+    // the utterance is bound before any wait: an onset during the wait below is the next speech's, and taking it gave this clip that speech's id
+    // (its `failed` ended the next speech in the core, whose reply piece then came under an id with no onset: the end word sent before its transcript, which was lost)
     const utt = uttOf(meta), final = !meta.piece || !!meta.final;
+    const standby = !(bits() & (STATE.session | STATE.choice)) && !replyUtts.has(utt);
+    if (standby && kwsSpotter.ready() && kwsEnabled() && Date.now() - lastHitAt > (meta.ms ?? 0) + 1500) { await new Promise(r => setTimeout(r, LATE_HIT_WAIT_MS)); if (ctx.dictating()) { vs(TAG.failed, '', utt); return; } }   // 🧑 2026-11-26 a start word's hit arrived 0.1 s after its clip was dropped as keyword-less
     blobs.set(utt, blob);
     clipsInFlight++; if (meta.piece && !final) pieceBusy = true;
     try { await transcribe(blob, meta, utt, final); }
@@ -284,7 +299,10 @@ export function createVoiceControl(ctx) {
   }
   /** Uploads one clip and gives the core its transcript; the core decides what it means. */
   async function transcribe(blob, meta, utt, final) {
-    const standby = !(bits() & (STATE.session | STATE.choice));
+    // speech that began in the reply is the reply's even when the reply was sent by hand before its clip ended: never the start-word path (where a clip may be dropped unheard)
+    const inReply = replyUtts.has(utt);
+    if (final) replyUtts.delete(utt);
+    const standby = !(bits() & (STATE.session | STATE.choice)) && !inReply;
     if (final) vs(TAG.clipEnd, '', utt);   // 🧑 2026-12-06 the speech is over; the transcript comes later and must not hold reading meanwhile
     log('vc', `clip ${Math.round(meta.ms ?? 0)}ms (${Math.round(meta.speechMs ?? 0)}ms speech) ${sessionOpen() ? 'in reply' : choiceOpen() ? 'for the question' : 'for the start word'}`);
     if (standby) {
@@ -302,7 +320,7 @@ export function createVoiceControl(ctx) {
       if (startWordUploads.length >= UPLOADS_PER_MIN || zulip.rateLimitedForMs() > 0) { log('vc', `dropped a clip without uploading (${startWordUploads.length} uploads this minute)`); vs(TAG.failed, '', utt); return; }
       startWordUploads.push(Date.now());
     }
-    const b = bits(), command = !!(b & STATE.command) || !!(b & STATE.choice), reply = !!(b & STATE.session) && !(b & STATE.command);
+    const b = bits(), command = !!(b & STATE.command) || !!(b & STATE.choice), reply = (!!(b & STATE.session) && !(b & STATE.command)) || inReply;
     const prompt = getLang() === 'zh' ? (command ? ZH_COMMAND_PROMPT : DOMAIN_PROMPT_ZH) : reply && (meta.speechMs ?? 0) >= 1500 ? DOMAIN_PROMPT : EN_HINT;   // names no control word: the model echoes it on noise
     let r = await voice.stt(blob, prompt, !(b & (STATE.session | STATE.choice)), {patient: !!meta.final || (!meta.piece && sessionOpen()), lang: getLang() !== 'zh' && !reply ? 'en' : undefined});
     // 🧑 "if the front end. Detects something like the start words. But confidence is low. Then. We should request the backend to do it again. And confirm."
@@ -369,7 +387,14 @@ export function createVoiceControl(ctx) {
     /** Where opening `name` goes (urgent-channel threads redirect to the agent's thread): the core's answer, or null. */
     redirect(name) { vs(TAG.threads, threadLines()); return vcore.redirect(name); },
     /** A switch happened (any way): the core clicks or says "Now on X", then reading follows. */
-    announceSwitch(topic) { vs(TAG.threads, threadLines()); vs(TAG.thread, topic, model.unreadAgentMessages(topic).length ? 1 : 0); },   // any unread, also one with nothing to say (an amh footer): the core then asks for autoplay, which marks it read (🧑 2026-12-14)
+    // 🧑 2026-12-18 "Switching agent does not play any notification sound that says. Now, at something something agent anymore. This is a regression": since 32317e0 the core
+    // announces a voice switch itself, and a switch by hand only when the shell tells it (tag 22, as nvim does); the web never did. It tells it for every switch, after the change:
+    // the core says "Now on X" once (a voice switch's own announce is the same one)
+    /** The shown thread is about to change (before the app saves its box): the thread left keeps only the draft it had before the reply; the reply's text is the core's. */
+    leavingThread() { if (sessionOpen() && !(bits() & STATE.command)) setDraft(base); },
+    announceSwitch(topic) {
+      // the box now shown is the new thread's: the open reply is drawn after its draft (the core draws it again), the draft left behind is kept for a reply bound there
+      if (sessionOpen() && !(bits() & STATE.command) && baseThread !== topic) { if (baseThread) basesLeft[baseThread] = base; base = draft.value; baseThread = topic; } vs(TAG.threads, threadLines()); vs(TAG.thread, topic, model.unreadAgentMessages(topic).length ? 1 : 0); vs(TAG.announce, topic); },   // any unread, also one with nothing to say (an amh footer): the core then asks for autoplay, which marks it read (🧑 2026-12-14)
     /** The player's status changed: reading progress for the core. */
     playback(status) { if (status === 'playing' || status === 'loading') vs(TAG.chunkStarted); else vs(TAG.chunkEnded, '', 1); },
     /** An app swap: this version lets go of the microphone without closing it (the next one takes it from `kept`) and frees the spotter. */
@@ -377,7 +402,7 @@ export function createVoiceControl(ctx) {
     enabled: () => voiceControl,
     suspended,
     /** For tests and the debug page: what the device or the transcript would deliver. */
-    hear: {keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { voiceControl = true; vs(TAG.voiceOn, '', 1); }, onset: utt => vs(TAG.onset, '', utt), failed: utt => vs(TAG.failed, '', utt)},
+    hear: {keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { if (voiceControl) return; voiceControl = true; vs(TAG.voiceOn, '', 1); }, onset: utt => vs(TAG.onset, '', utt), failed: utt => vs(TAG.failed, '', utt)},
     sessionOpen,
     /** 🧑 2026-12-06 "the core owns every sound": the app asks for an earcon (`updated`, `interrupted`, `disconnected`, `limited`, `nothing`, `error`, `tick`, ...) and the core queues, drops or plays it. */
     cue: kind => vs(TAG.cue, kind),   // spoken by the core: `upload_failed`, `transcribe_failed`, `no_previous`, `no_other`, `nothing`, `updated`, `limited`, ...; `interrupted` throttled by the core; `error` plays nothing

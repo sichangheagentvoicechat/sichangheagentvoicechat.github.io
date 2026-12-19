@@ -1,24 +1,25 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=1d22759104';
-import {createLatency} from './latency.mjs?v=1d22759104';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=1d22759104';
-import {createVoice} from './voice.mjs?v=1d22759104';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=1d22759104';
-import {createPlayer} from './player.mjs?v=1d22759104';
-import {createModel, parsed, itemsOf} from './model.mjs?v=1d22759104';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=1d22759104';
-import {store} from './store.mjs?v=1d22759104';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=1d22759104';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=1d22759104';
-import {createReads} from './reads.mjs?v=1d22759104';
-import {createVoiceControl} from './voicecontrol.mjs?v=1d22759104';
-import {createDictation} from './dictation.mjs?v=1d22759104';
-import {rankTopics} from './grammar.mjs?v=1d22759104';
-import {createRecent, netKind} from './recent.mjs?v=1d22759104';
-import {shouldReport, reportText} from './playwait.mjs?v=1d22759104';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=1d22759104';
+import {createLog} from './log.mjs?v=17813be14b';
+import {createLatency} from './latency.mjs?v=17813be14b';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=17813be14b';
+import {createVoice} from './voice.mjs?v=17813be14b';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=17813be14b';
+import {createPlayer} from './player.mjs?v=17813be14b';
+import {createModel, parsed, itemsOf} from './model.mjs?v=17813be14b';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=17813be14b';
+import {store} from './store.mjs?v=17813be14b';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=17813be14b';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=17813be14b';
+import {createReads} from './reads.mjs?v=17813be14b';
+import {createVoiceControl} from './voicecontrol.mjs?v=17813be14b';
+import {createDictation} from './dictation.mjs?v=17813be14b';
+import {rankTopics} from './grammar.mjs?v=17813be14b';
+import {createRecent, netKind} from './recent.mjs?v=17813be14b';
+import {shouldReport, reportText} from './playwait.mjs?v=17813be14b';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=17813be14b';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=17813be14b';
 
-const BUILD = 'v2.0-1d22759104';
+const BUILD = 'v2.0-17813be14b';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -667,6 +668,7 @@ function switchTopic(topic, confirmed = false) {
   player.stop();
   clearTimeout(skipTimer); skipTarget = null; clearTimeout(maybeAutoplay.t); clearTimeout(resumeAfterPause.t); navEv('H');   // nothing scheduled for the thread left starts later; the core keeps where it stopped
   nowMsgId = null; directives.switched(); hideBanner();
+  vctl.leavingThread?.();   // an open voice reply's text is not left in this thread's saved draft (the core draws it where the reply goes)
   saveDraft();
   if (current && current !== topic) { previousTopic = current; store.set('voice2-prev', current); }   // Alt-Tab style: the topic we just left
   current = topic;
@@ -825,23 +827,25 @@ $('composer').onsubmit = event => {
 };
 
 /** A new outgoing message for the open topic; `items` (text and audio parts) makes it a voice reply that the service assembles. */
-function newLocal(text, items) {
-  const local = {localId: `l${Date.now()}_${localCounter++}`, topic: current, text, state: 'sending', sentAtMs: Date.now()};
+function newLocal(text, items, topic) {
+  const local = {localId: `l${Date.now()}_${localCounter++}`, topic: topic || current, text, state: 'sending', sentAtMs: Date.now()};
   if (items) Object.assign(local, {items, sendId: 'send_' + Array.from(crypto.getRandomValues(new Uint8Array(9)), b => b.toString(16).padStart(2, '0')).join('')});
   return local;
 }
 /** Shows `local` at the end of the feed, saves it to the outbox and delivers it. */
 function enqueue(local) {
   lat.begin('send:' + local.localId, local.items ? 'send-voice' : 'send-text');
-  locals.set(current, [...(locals.get(current) ?? []), local]);
+  locals.set(local.topic, [...(locals.get(local.topic) ?? []), local]);
   saveOutbox();
-  feed.querySelector('#empty')?.remove();
-  feed.append(localEl(local));
-  feed.scrollTop = feed.scrollHeight;
+  if (local.topic === current) {   // a voice reply bound to the thread it was dictated in may go to a thread no longer shown
+    feed.querySelector('#empty')?.remove();
+    feed.append(localEl(local));
+    feed.scrollTop = feed.scrollHeight;
+  }
   sendStep(0, [local.localId, local.topic, local.text], local.items ? 1 : 0, Number(zulip.isOnline()));
   return local;
 }
-function sendLocal(text, items) { return enqueue(newLocal(text, items)); }
+function sendLocal(text, items, topic) { return enqueue(newLocal(text, items, topic)); }
 function send() {
   const text = draftEl.value.trim();
   if (!text || !current) return;
@@ -1042,8 +1046,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=1d22759104'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=1d22759104'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=17813be14b'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=17813be14b'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1214,6 +1218,31 @@ async function syncWakeLock() {
   catch (error) { log('wake', `not granted: ${error.name}`); }
 }
 setInterval(syncWakeLock, 2000);
+// ---- agent keywords (keywords.mjs): the list comes from the relay (`amh keywords --json` on its host); a guest gets none, so no button and no help ----
+let kwState = {status: 'loading', list: []};
+async function loadKeywords() {
+  if (kwState.status === 'ok' || loadKeywords.busy || !cfg.relayStreamId) return;
+  loadKeywords.busy = true;
+  const r = await voice.keywords().catch(error => ({ok: false, error: error.message}));
+  loadKeywords.busy = false;
+  kwState = r.ok ? {status: 'ok', list: validKeywords(r.list)} : {status: 'unavailable', list: []};
+  log('kw', r.ok ? `${kwState.list.length} agent keywords` : `keyword list unavailable: ${r.error}`);
+  renderKeywords();
+}
+function renderKeywords() {
+  $('kw-open').hidden = !(kwState.status === 'ok' && kwState.list.length);
+  renderKwHelp($('kw-help'), {state: kwState, lang: getLang(), t});
+  renderKwPanel($('kw-body'), {state: kwState, lang: getLang(), t, onSend: text => {
+    if (!current) { toast(t('kw.noTask')); return false; }
+    log('kw', `send ${JSON.stringify(text.slice(0, 80))} to ${current}`);
+    sendLocal(text); $('kw-sheet').close(); toast(t('kw.sent', {text: text.split('\n')[0]}));
+    return true;
+  }});
+}
+$('kw-open').onclick = () => { renderKeywords(); $('kw-sheet').showModal(); };
+onLangChange(renderKeywords);
+setTimeout(loadKeywords, 2500);
+setInterval(() => { if (kwState.status !== 'ok' && document.visibilityState === 'visible') loadKeywords(); }, 300000);   // an older relay never answers: try again now and then, quietly
 setTimeout(checkVoice, 4000);   // first priorities, then every minute while the page is visible (one relay round trip): an urgent task drops back to its place once the human has read its message
 setInterval(() => { if (document.visibilityState === 'visible' && (voice.pendingCount?.() ?? 0) === 0) checkVoice(); }, 60000);
 document.addEventListener('visibilitychange', syncWakeLock);

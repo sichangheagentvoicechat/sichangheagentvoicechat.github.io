@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=1d22759104';
-import {pace as createPace} from './vcore.mjs?v=1d22759104';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=1d22759104';
+import {speechLang} from './i18n.mjs?v=17813be14b';
+import {pace as createPace} from './vcore.mjs?v=17813be14b';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=17813be14b';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -40,7 +40,13 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     try { await job.play(); } catch { job.start(0); }
     if (job.speech) saying--;
     jobs.delete(job.id);
+    releaseGateHold();
   }
+  // A start that found the line taken (a prompt still on its element, a session) waits as `paused`; nothing else resumes it, since the "sound ended" the core
+  // answers with Play is timed from the prompt's start and can come before the element's own end (Firefox, switchAutoplayOffPlaysNothing 1 in 3: "resume"
+  // started the reading paused and it stayed paused). It goes on as soon as the line is free; a pause the human or the core asked for (`PAUSE`) is never undone here.
+  let gateHeld = false;
+  function releaseGateHold() { if (gateHeld && status === 'paused' && mayPlay() && !saying) { log('audio', 'hold over: resuming'); feed(RESUME); } }
   /** Plays `url` on `el`; resolves when it ends, is paused (cancel), fails, or overruns `ms` by 1.5 s. */
   const playToEnd = (el, url, ms, job) => new Promise(done => {
     const fin = () => { el.onended = el.onerror = el.onpause = null; clearTimeout(t); done(); };
@@ -84,6 +90,16 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     const run = [];   // the chunks of this message that follow and have no audio yet
     for (let j = i; j < list.length && list[j].msgId === first.msgId && list[j].idx === first.idx + run.length && !bundleOf(list[j]); j++) run.push(list[j]);
     const group = run.slice(0, pace.batch(run.map(g => g.text.length), budgetTight() ? 1 : 0));   // 🧑 "you should dynamically adjust. And. Produce larger pieces as suitable": the core sizes the batch; 🧑 log 2026-12-05 "it gets stuck when playing ... for a particular thread": a batch stops at about 10 s of rendering
+    // 🧑 2026-12-19 "Sometimes the web app takes forever to. Play a play playback." (wait 651421901:0: tts-back +24699ms for 4 chunks in one request, work=24127): the relay renders a
+    // request's chunks one after another and answers once, so the first sound waited for the whole batch. The chunk the human waits for now goes alone, the rest right behind it in a
+    // second request (posted after it, so the relay starts on it first): first audio after one chunk's rendering, one extra request per cold start, nothing rendered twice.
+    const parts = status !== 'playing' && group.length > 1 ? [group.slice(0, 1), group.slice(1)] : [group];
+    const sent = parts.map(g => sendBatch(g));
+    return sent[0];
+  }
+  /** One on-demand request for the consecutive chunks `group` of one message; resolves null when its audio is in `localParts`, else the failure. */
+  function sendBatch(group) {
+    const first = group[0];
     const batch = {msgId: first.msgId, from: first.idx, to: first.idx + group.length - 1};
     batch.done = (async () => {
       wait.mark('tts-sent', `${group.length} chunk(s)`);
@@ -221,9 +237,11 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   const pauseAll = () => { for (const s of slots) pauseEl(s); };
   /** Feeds one event to the core and performs what it returns, in its order: pause, ended, started, request. */
   function feed(tag, a = 0, b = 0) {
-    const req = core.play_step(h, tag, a, b, mayPlay() && !saying ? 1 : 0, Date.now());
+    const may = mayPlay() && !saying ? 1 : 0;
+    const req = core.play_step(h, tag, a, b, may, Date.now());
     const before = status, beforeIndex = index, gen = core.pl_gen(h), ended = core.pl_ended(), started = core.pl_started();
     status = STATUSES[core.pl_status(h)]; index = items.length ? core.pl_index(h) : -1;
+    if (status !== 'paused' || tag === PAUSE || tag === STOP) gateHeld = false; else if (before !== 'paused' && !may) { gateHeld = true; log('audio', `held: ${saying ? 'a prompt is still playing' : 'the human is in a session or speaking'}`); }
     if (status === 'error' && before !== 'error' && tag === TICK) error = 'no audio after 45 s';   // the core's load stall (`LOAD_STALL_MS`); it printed the last error seen, e.g. an older 'tts timed out' (log 2026-12-18 03:08:37)
     if (status !== before) wait.status(status, items[index]?.key);
     if (status !== before) log('audio', `${before} -> ${status}${index >= 0 ? ' item ' + index : ''}${status === 'error' ? ' ' + error : ''}`);
@@ -311,6 +329,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   // stalls (the audio clock stopped, or a start never began), error retries, and holding while an input session is open
   setInterval(() => {
     if (status === 'idle') return;   // nothing to watch (and the app's `mayPlay` may not be ready yet)
+    if (gateHeld) { releaseGateHold(); if (status !== 'paused') return; }
     const t = active?.el.currentTime ?? 0, progressed = status === 'playing' && t !== lastTimeMs;
     lastTimeMs = t;
     feed(TICK, progressed ? 1 : 0);
