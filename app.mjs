@@ -1,26 +1,26 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=fbcb2f8178';
-import {createLatency} from './latency.mjs?v=fbcb2f8178';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=fbcb2f8178';
-import {useCore} from './text.mjs?v=fbcb2f8178';
-import {createVoice} from './voice.mjs?v=fbcb2f8178';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=fbcb2f8178';
-import {createPlayer} from './player.mjs?v=fbcb2f8178';
-import {createModel, parsed, itemsOf} from './model.mjs?v=fbcb2f8178';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=fbcb2f8178';
-import {store} from './store.mjs?v=fbcb2f8178';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=fbcb2f8178';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=fbcb2f8178';
-import {createReads} from './reads.mjs?v=fbcb2f8178';
-import {createVoiceControl} from './voicecontrol.mjs?v=fbcb2f8178';
-import {createDictation} from './dictation.mjs?v=fbcb2f8178';
-import {rankTopics} from './grammar.mjs?v=fbcb2f8178';
-import {createRecent, netKind} from './recent.mjs?v=fbcb2f8178';
-import {shouldReport, reportText} from './playwait.mjs?v=fbcb2f8178';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=fbcb2f8178';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=fbcb2f8178';
+import {createLog} from './log.mjs?v=7f86bb28e6';
+import {createLatency} from './latency.mjs?v=7f86bb28e6';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=7f86bb28e6';
+import {useCore} from './text.mjs?v=7f86bb28e6';
+import {createVoice} from './voice.mjs?v=7f86bb28e6';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=7f86bb28e6';
+import {createPlayer} from './player.mjs?v=7f86bb28e6';
+import {createModel, parsed, itemsOf} from './model.mjs?v=7f86bb28e6';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=7f86bb28e6';
+import {store} from './store.mjs?v=7f86bb28e6';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=7f86bb28e6';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=7f86bb28e6';
+import {createReads} from './reads.mjs?v=7f86bb28e6';
+import {createVoiceControl} from './voicecontrol.mjs?v=7f86bb28e6';
+import {createDictation} from './dictation.mjs?v=7f86bb28e6';
+import {rankTopics} from './grammar.mjs?v=7f86bb28e6';
+import {createRecent, netKind} from './recent.mjs?v=7f86bb28e6';
+import {shouldReport, reportText} from './playwait.mjs?v=7f86bb28e6';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=7f86bb28e6';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=7f86bb28e6';
 
-const BUILD = 'v2.0-fbcb2f8178';
+const BUILD = 'v2.0-7f86bb28e6';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -238,18 +238,20 @@ function renderUnread() {
 // ---- data loading ----
 const topicQuery = key => [{operator: 'stream', operand: streamOf(key)}, {operator: 'topic', operand: topicOf(key)}];
 
-/** Loads recent messages of `topic`; returns the newly seen ones. */
+/** Loads recent messages of `topic`; returns `{fresh, arrived}`: the messages newly seen, and the ones the core counts as arrived (`reads::reload`). */
 async function loadTopic(topic) {
   const r = await zulip.call('GET', 'messages', {narrow: topicQuery(topic), anchor: 'newest', num_before: 40, num_after: 0, apply_markdown: false});
-  if (!r.ok) return [];
+  if (!r.ok) return {fresh: [], arrived: []};
+  const had = model.messages(topic).filter(m => !m.local).map(m => m.id), got = r.data.messages.map(m => m.id);
   const fresh = r.data.messages.map(ing).filter(addFetched);
-  // 🧑 2026-12-19 "replay the previous message ... when the connection is unstable": a message deleted while the event queue was lost stays cached; gone from the history it was deleted
-  const got = new Set(r.data.messages.map(m => m.id)), from = r.data.found_oldest ? 0 : Math.min(...got);
-  for (const m of model.messages(topic)) if (!m.local && m.id >= from && !got.has(m.id)) onMessageDeleted(m.id, true);
+  // 🧑 2026-12-19 "replay the previous message ... when the connection is unstable": a message deleted while the event queue was lost stays cached; gone from the history it was deleted.
+  // Which are gone and which arrived is the core's (`reads::reload`, nvim's too).
+  const {vanished, arrived} = reads.reload(had, got, r.data.found_oldest ? 0 : got.length ? Math.min(...got) : null);
+  for (const id of vanished) onMessageDeleted(id, true);
   model.markRead(reads.pending());   // our reads the server has not confirmed yet stay read
   model.markLoaded(topic);
   if (topic === current) { if (fresh.length === r.data.messages.length) hasEarlier = !r.data.found_oldest; for (const m of fresh) appendMessage(m); }
-  return fresh;
+  return {fresh, arrived: arrived.map(id => model.find(id)).filter(Boolean)};
 }
 
 async function loadEarlier() {
@@ -314,8 +316,8 @@ async function onInit(state, isResync) {
   const topicsLoaded = loadTopics(unread);
   if (!current) { await topicsLoaded; current = model.topics()[0]?.name ?? null; }
   if (current) {
-    const [fresh] = await Promise.all([loadTopic(current), topicsLoaded]);
-    for (const m of fresh) if (isResync && model.isAgent(m) && !m.flags?.includes('read')) onNewAgentMessage(m);   // read already: read elsewhere, or the replacement of a read message whose deletion was missed
+    const [{arrived}] = await Promise.all([loadTopic(current), topicsLoaded]);
+    for (const m of arrived) if (isResync && model.isAgent(m) && !m.flags?.includes('read')) onNewAgentMessage(m);   // read already: read elsewhere, or the replacement of a read message whose deletion was missed
     if (!isResync) renderFeedKeepingScroll();
   }
   await loadRecent();
@@ -1052,8 +1054,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=fbcb2f8178'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=fbcb2f8178'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=7f86bb28e6'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=7f86bb28e6'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1245,7 +1247,7 @@ function renderKeywords() {
     return true;
   }});
 }
-$('kw-open').onclick = () => { renderKeywords(); $('kw-sheet').showModal(); };
+$('kw-open').onclick = () => { closePicker(); renderKeywords(); $('kw-sheet').showModal(); };
 onLangChange(renderKeywords);
 setTimeout(loadKeywords, 2500);
 setInterval(() => { if (kwState.status !== 'ok' && document.visibilityState === 'visible') loadKeywords(); }, 300000);   // an older relay never answers: try again now and then, quietly
