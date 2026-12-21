@@ -1,26 +1,26 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=2ccb4b1fc6';
-import {createLatency} from './latency.mjs?v=2ccb4b1fc6';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=2ccb4b1fc6';
-import {useCore} from './text.mjs?v=2ccb4b1fc6';
-import {createVoice} from './voice.mjs?v=2ccb4b1fc6';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=2ccb4b1fc6';
-import {createPlayer} from './player.mjs?v=2ccb4b1fc6';
-import {createModel, parsed, itemsOf} from './model.mjs?v=2ccb4b1fc6';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=2ccb4b1fc6';
-import {store} from './store.mjs?v=2ccb4b1fc6';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=2ccb4b1fc6';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=2ccb4b1fc6';
-import {createReads} from './reads.mjs?v=2ccb4b1fc6';
-import {createVoiceControl} from './voicecontrol.mjs?v=2ccb4b1fc6';
-import {createDictation} from './dictation.mjs?v=2ccb4b1fc6';
-import {rankTopics} from './grammar.mjs?v=2ccb4b1fc6';
-import {createRecent, netKind} from './recent.mjs?v=2ccb4b1fc6';
-import {shouldReport, reportText} from './playwait.mjs?v=2ccb4b1fc6';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=2ccb4b1fc6';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=2ccb4b1fc6';
+import {createLog} from './log.mjs?v=5b3e31f114';
+import {createLatency} from './latency.mjs?v=5b3e31f114';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=5b3e31f114';
+import {useCore} from './text.mjs?v=5b3e31f114';
+import {createVoice} from './voice.mjs?v=5b3e31f114';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=5b3e31f114';
+import {createPlayer} from './player.mjs?v=5b3e31f114';
+import {createModel, parsed, itemsOf} from './model.mjs?v=5b3e31f114';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=5b3e31f114';
+import {store} from './store.mjs?v=5b3e31f114';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=5b3e31f114';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=5b3e31f114';
+import {createReads} from './reads.mjs?v=5b3e31f114';
+import {createVoiceControl} from './voicecontrol.mjs?v=5b3e31f114';
+import {createDictation} from './dictation.mjs?v=5b3e31f114';
+import {rankTopics} from './grammar.mjs?v=5b3e31f114';
+import {createRecent, netKind} from './recent.mjs?v=5b3e31f114';
+import {shouldReport, reportText} from './playwait.mjs?v=5b3e31f114';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=5b3e31f114';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=5b3e31f114';
 
-const BUILD = 'v2.0-2ccb4b1fc6';
+const BUILD = 'v2.0-5b3e31f114';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -1044,6 +1044,19 @@ $('set-auto').onchange = e => setAutoplay(e.target.checked);
 // ---- language: the interface, spoken prompts and speech hints follow it; the voice keywords stay English ----
 $('set-lang').value = getLang();
 $('set-lang').onchange = e => setLang(e.target.value);
+// 🧑 2026-12-20 "some way for the user to. Switch back to an earlier version ... very easy too. Like perhaps, like a picker.": deploy.sh keeps the last
+// builds under /v/<version>/ (versions.json lists them); picking one opens it there, where it never swaps itself to the newest; "newest" goes back to /.
+async function renderVersions() {
+  const sel = $('set-version'), mine = BUILD.replace(/^v2\.0-?/, ''), pinned = /\/v\/[0-9a-f]{10}\/$/.test(location.pathname);
+  let list = [];
+  try { const r = await fetch(new URL('/versions.json', location.origin) + '?t=' + Date.now(), {cache: 'no-store'}); if (r.ok) list = await r.json(); } catch { /* offline: only the current one */ }
+  const opt = (value, label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; return o; };
+  sel.replaceChildren(opt('', t('set.version.newest') + (pinned ? '' : ` · ${mine}`)), ...list.map(x => opt(x.v, `${x.v}${x.replaced ? ' · until ' + x.replaced.slice(0, 16).replace('T', ' ') : ''}`)));
+  if (pinned && !list.some(x => x.v === mine)) sel.append(opt(mine, mine));
+  sel.value = pinned ? mine : '';
+}
+$('set-version').onchange = e => { const v = e.target.value; log('app', `version picked: ${v || 'newest'}`); location.href = new URL(v ? `/v/${v}/` : '/', location.origin).href; };
+$('settings').addEventListener('click', () => { renderVersions(); });
 onLangChange(() => {
   $('set-lang').value = getLang();
   renderFeed(); renderTransport(lastTransport); renderPrevButton(); renderConn(events.info()); renderUnread();
@@ -1054,8 +1067,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=2ccb4b1fc6'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=2ccb4b1fc6'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=5b3e31f114'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=5b3e31f114'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
