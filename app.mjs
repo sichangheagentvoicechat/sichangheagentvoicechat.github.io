@@ -1,26 +1,26 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=987bc94c69';
-import {createLatency} from './latency.mjs?v=987bc94c69';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=987bc94c69';
-import {useCore} from './text.mjs?v=987bc94c69';
-import {createVoice} from './voice.mjs?v=987bc94c69';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=987bc94c69';
-import {createPlayer} from './player.mjs?v=987bc94c69';
-import {createModel, parsed, itemsOf} from './model.mjs?v=987bc94c69';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=987bc94c69';
-import {store} from './store.mjs?v=987bc94c69';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=987bc94c69';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=987bc94c69';
-import {createReads} from './reads.mjs?v=987bc94c69';
-import {createVoiceControl} from './voicecontrol.mjs?v=987bc94c69';
-import {createDictation} from './dictation.mjs?v=987bc94c69';
-import {rankTopics} from './grammar.mjs?v=987bc94c69';
-import {createRecent, netKind} from './recent.mjs?v=987bc94c69';
-import {shouldReport, reportText} from './playwait.mjs?v=987bc94c69';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=987bc94c69';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=987bc94c69';
+import {createLog} from './log.mjs?v=38fdc35faf';
+import {createLatency} from './latency.mjs?v=38fdc35faf';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=38fdc35faf';
+import {useCore} from './text.mjs?v=38fdc35faf';
+import {createVoice} from './voice.mjs?v=38fdc35faf';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=38fdc35faf';
+import {createPlayer} from './player.mjs?v=38fdc35faf';
+import {createModel, parsed, itemsOf} from './model.mjs?v=38fdc35faf';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=38fdc35faf';
+import {store} from './store.mjs?v=38fdc35faf';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=38fdc35faf';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=38fdc35faf';
+import {createReads} from './reads.mjs?v=38fdc35faf';
+import {createVoiceControl} from './voicecontrol.mjs?v=38fdc35faf';
+import {createDictation} from './dictation.mjs?v=38fdc35faf';
+import {rankTopics} from './grammar.mjs?v=38fdc35faf';
+import {createRecent, netKind} from './recent.mjs?v=38fdc35faf';
+import {shouldReport, reportText} from './playwait.mjs?v=38fdc35faf';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=38fdc35faf';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=38fdc35faf';
 
-const BUILD = 'v2.0-987bc94c69';
+const BUILD = 'v2.0-38fdc35faf';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -142,6 +142,7 @@ function renderFeed() {
   if (!messages.length) { const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty'; d.textContent = !current ? t('feed.choose') : loading === current ? t('feed.loading') : t('feed.none'); feed.append(d); }
   for (const m of messages) appendMessage(m);
   for (const l of locals.get(current) ?? []) feed.append(localEl(l));
+  drawClosing();
   pinBottom();
   $('agent-name').textContent = current ?? t('agent.choose');
   highlight();
@@ -185,6 +186,19 @@ function appendMessage(m) {
   const later = [...feed.querySelectorAll('.msg[data-id]')].find(n => +n.dataset.id > m.id);
   feed.insertBefore(node, later ?? feed.querySelector('[data-local]'));
 }
+
+/** A voice reply whose end word was heard, while its last words are transcribed: shown as being sent (`null`: it was sent or dropped). */
+let closingReply = null;
+function drawClosing() {
+  feed.querySelector('#closing-reply')?.remove();
+  if (!closingReply || closingReply.topic !== current) return;
+  const stick = atBottom(), node = mineEl(closingReply.text, 'sending', {});
+  node.id = 'closing-reply';
+  feed.querySelector('#empty')?.remove();
+  feed.append(node);
+  if (stick) feed.scrollTop = feed.scrollHeight;
+}
+function showClosing(text) { closingReply = text === null ? null : {topic: closingReply?.topic ?? current, text}; drawClosing(); }
 
 function localEl(l) {
   const node = mineEl(l.text, l.state, {retry: () => sendStep(l.state === 'failed' ? 5 : 7, [l.localId]), discard: () => { sendStep(6, [l.localId]); locals.set(current, locals.get(current).filter(x => x !== l)); renderFeed(); }});
@@ -820,7 +834,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
 }
 
 const vctl = createVoiceControl({
-  core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
+  showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
 });
 const dictation = createDictation({
@@ -1073,8 +1087,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=987bc94c69'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=987bc94c69'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=38fdc35faf'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=38fdc35faf'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
