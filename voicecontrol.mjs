@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=f704eefb2e';
-import {createKeywordSpotter} from './kws.mjs?v=f704eefb2e';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=f704eefb2e';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=f704eefb2e';
-import {$, toast} from './chrome.mjs?v=f704eefb2e';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=f704eefb2e';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=f704eefb2e';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=987bc94c69';
+import {createKeywordSpotter} from './kws.mjs?v=987bc94c69';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=987bc94c69';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=987bc94c69';
+import {$, toast} from './chrome.mjs?v=987bc94c69';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=987bc94c69';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=987bc94c69';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -74,17 +74,24 @@ export function createVoiceControl(ctx) {
   const setDraft = text => { draft.value = text; ctx.autosize(); };
 
   // ---- the core: events in, actions out ----
-  let dictatingSent = false, hereSent = false;
+  let dictatingSent = false, hereSent = false, performing = 0;
+  /** Events raised while the actions of a step are carried out (the player reports at once, e.g. loading): handled after all of that step's actions. */
+  const raised = [];
   function vs(tag, text = '', a = 0, b = 0, c = 0, d = 0) {
+    // 🧑 2026-12-22 "random. Playing loading sound ... It's just idle": a nested step's `stop_sound` was carried out before the outer step's waiting sound was started,
+    // so that sound then played on, stopped by nothing. The core's actions run in its order; an event they raise waits for the rest of them.
+    if (performing) { raised.push([tag, text, a, b, c, d]); return; }
     // the core learns the thread shown at start (it hears of every switch after): a reply's end word binds the reply to it (`send`)
     if (!hereSent && tag !== TAG.here) { let cur = null; try { cur = ctx.current?.(); } catch { /* the app is still starting */ } if (cur) { hereSent = true; vs(TAG.here, cur); } }
     // the core learns of typing or dictation by hand before any other event: an urgent notice arriving between two polls was spoken over it (WebKit, full run)
     if (tag !== TAG.dictating) { let d = dictatingSent; try { d = !!ctx.dictating(); } catch { /* the app is still starting */ } if (d !== dictatingSent) { dictatingSent = d; vs(TAG.dictating, '', d ? 1 : 0); } }
     const before = bits();
     if (!(before & STATE.session)) { base = draft.value; baseThread = ctx.current?.() ?? null; basesLeft = {}; }
-    for (const act of vcore.step(tag, text, a, b, c, d)) perform(act);
+    performing++;
+    try { for (const act of vcore.step(tag, text, a, b, c, d)) perform(act); } finally { performing--; }
     if (restoreBase) { restoreBase = false; setDraft(base); ctx.saveDraft(); }
     syncAfter(before);
+    while (!performing && raised.length) vs(...raised.shift());
   }
   /** What follows any change of the core's state: the shell's own state (hold, local commands, recorder modes, UI) follows the bits. `before`: the bits before the change. */
   function syncAfter(before) {

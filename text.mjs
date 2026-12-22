@@ -2,7 +2,7 @@
  * Pure text logic shared by the browser client and the relay. Message chunking and speech text are the Rust core's (`core/src/chunk.rs`, one implementation for the web app,
  * the relay's pre-render and nvim_zulip); this file calls it: `useCore(core)` (the page's `loadCore()`, or `loadNodeCore()` in Node) before any chunking.
  */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=f704eefb2e';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=987bc94c69';
 
 /** U+2029 PARAGRAPH SEPARATOR, appended to the speech of a paragraph's last chunk; speech_clean.split_paragraph_mark and wtts read it. */
 export const PARAGRAPH_END = '\u2029';

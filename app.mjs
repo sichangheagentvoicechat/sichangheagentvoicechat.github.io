@@ -1,26 +1,26 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=f704eefb2e';
-import {createLatency} from './latency.mjs?v=f704eefb2e';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=f704eefb2e';
-import {useCore} from './text.mjs?v=f704eefb2e';
-import {createVoice} from './voice.mjs?v=f704eefb2e';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=f704eefb2e';
-import {createPlayer} from './player.mjs?v=f704eefb2e';
-import {createModel, parsed, itemsOf} from './model.mjs?v=f704eefb2e';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=f704eefb2e';
-import {store} from './store.mjs?v=f704eefb2e';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=f704eefb2e';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=f704eefb2e';
-import {createReads} from './reads.mjs?v=f704eefb2e';
-import {createVoiceControl} from './voicecontrol.mjs?v=f704eefb2e';
-import {createDictation} from './dictation.mjs?v=f704eefb2e';
-import {rankTopics} from './grammar.mjs?v=f704eefb2e';
-import {createRecent, netKind} from './recent.mjs?v=f704eefb2e';
-import {shouldReport, reportText} from './playwait.mjs?v=f704eefb2e';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=f704eefb2e';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=f704eefb2e';
+import {createLog} from './log.mjs?v=987bc94c69';
+import {createLatency} from './latency.mjs?v=987bc94c69';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=987bc94c69';
+import {useCore} from './text.mjs?v=987bc94c69';
+import {createVoice} from './voice.mjs?v=987bc94c69';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=987bc94c69';
+import {createPlayer} from './player.mjs?v=987bc94c69';
+import {createModel, parsed, itemsOf} from './model.mjs?v=987bc94c69';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=987bc94c69';
+import {store} from './store.mjs?v=987bc94c69';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=987bc94c69';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=987bc94c69';
+import {createReads} from './reads.mjs?v=987bc94c69';
+import {createVoiceControl} from './voicecontrol.mjs?v=987bc94c69';
+import {createDictation} from './dictation.mjs?v=987bc94c69';
+import {rankTopics} from './grammar.mjs?v=987bc94c69';
+import {createRecent, netKind} from './recent.mjs?v=987bc94c69';
+import {shouldReport, reportText} from './playwait.mjs?v=987bc94c69';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=987bc94c69';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=987bc94c69';
 
-const BUILD = 'v2.0-f704eefb2e';
+const BUILD = 'v2.0-987bc94c69';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -606,7 +606,7 @@ function renderTransport({status, error, stopped = false}) {
   // Before the core hears of the idle: its beep holds a resume due now (the last chunk is reported ended only after this), see endOfQueueResumeDoesNotReplay.
   if (status === 'idle' && prevStatus === 'playing' && !stopped) { log('audio', 'queue finished: end beep'); vctl.queueEnd(); }
   if (status !== prevStatus) vctl.playback(status);
-  reportLoading(status);
+  reportLoading(player.position().status);   // the player's status now: the core's answer above may have changed it already (a nested report came first; this one is not older)
   $('play').dataset.state = status;
   try { navigator.mediaSession.playbackState = status === 'playing' || status === 'loading' ? 'playing' : status === 'paused' ? 'paused' : 'none'; } catch { /* unsupported */ }
   $('play').setAttribute('aria-label', status === 'playing' ? t('pause') : t('play'));
@@ -1073,8 +1073,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=f704eefb2e'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=f704eefb2e'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=987bc94c69'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=987bc94c69'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1376,7 +1376,9 @@ if (handoff) {
   if (nowMsgId !== null) highlight();
   feed.scrollTop = handoff.scrollTop;
   if (handoff.dict) dictation.restore(handoff.dict);
-  setTimeout(() => vctl.resume(handoff.vc), 400);
+  // 🧑 2026-12-22 "random. Playing loading sound ... It's just idle": the restored core still believed the old player's audio was loading, and this player reports changes
+  // only; idle, it never said "not loading" and the waiting sound looped. After the restore it tells its own state once.
+  setTimeout(() => { vctl.resume(handoff.vc); loadingSent = null; reportLoading(player.position().status); log('audio', `loading told to the restored core: ${loadingSent}`); }, 400);
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${navCut() ? `; cut off at ${navCut().msgId}:${navCut().idx}` : ''}`);
 }

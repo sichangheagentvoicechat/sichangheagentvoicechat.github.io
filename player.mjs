@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=f704eefb2e';
-import {pace as createPace} from './vcore.mjs?v=f704eefb2e';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=f704eefb2e';
+import {speechLang} from './i18n.mjs?v=987bc94c69';
+import {pace as createPace} from './vcore.mjs?v=987bc94c69';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=987bc94c69';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -56,6 +56,9 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   });
   const sayEl = audio.say, earEl = audio.ear, ambientEl = Object.assign(audio.ambient, {loop: true, volume: 0});   // the waiting sound (generated locally on first use)
   let ambientUrl = '', ambientSpans = [], ambientOn = false, ambientPlaying = false, ambientJob = null;
+  // 🧑 2026-12-22 "random. Playing loading sound": the looping element can be started by something else (the OS, media keys, an audio session change) with nothing logging or
+  // stopping it. Only this player's own start counts; any other is logged and paused. A property, not a listener: the element is kept across a swap, the newest player owns it.
+  ambientEl.onplay = () => { if (ambientPlaying) return; log('audio', 'waiting sound started by something else (OS, media keys): paused'); ambientEl.pause(); };
   let rate = 1, lastTimeMs = 0;
   const clips = new Map();
   try { navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
@@ -104,16 +107,18 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     // second request (posted after it, so the relay starts on it first): first audio after one chunk's rendering, one extra request per cold start, nothing rendered twice.
     const k = pace.first(group.length, status !== 'playing');   // the core's split (`pace::first_request`)
     const parts = k < group.length ? [group.slice(0, k), group.slice(k)] : [group];
-    const sent = parts.map(g => sendBatch(g));
+    // 🧑 2026-12-22 after "next message" the loading sound played ~16 s: the two POSTs raced, the look-ahead reached the relay first and was rendered whole before the
+    // chunk waited for (relay queued=15538ms). Look-ahead (the second part, or anything asked for while the reading plays) is marked so: the relay renders it after.
+    const sent = parts.map((g, i) => sendBatch(g, i > 0 || status === 'playing'));
     return sent[0];
   }
   /** One on-demand request for the consecutive chunks `group` of one message; resolves null when its audio is in `localParts`, else the failure. */
-  function sendBatch(group) {
+  function sendBatch(group, ahead = false) {
     const first = group[0];
     const batch = {msgId: first.msgId, from: first.idx, to: first.idx + group.length - 1};
     batch.done = (async () => {
       wait.mark('tts-sent', `${group.length} chunk(s)`);
-      const r = await voice.ttsBatch(group.map(g => g.text));
+      const r = await voice.ttsBatch(group.map(g => g.text), {ahead});
       wait.mark(r.ok ? 'tts-back' : 'tts-failed', formatTts(r.ok ? r.clip.req : r.req) + (r.ok ? '' : ' ' + r.error));
       if (!r.ok) return r;
       localParts.set(`${first.msgId}:${first.idx}`, {...r.clip, id: r.clip.id, messageId: first.msgId, firstIdx: first.idx});
@@ -135,7 +140,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         if (ms) { await new Promise(r => setTimeout(r, ms)); continue; }
         const list = warmQueue.shift(), first = list[0], key = `${first.msgId}:${first.idx}`;
         if (bundleOf(first)) continue;
-        const r = await oneAtATime(() => voice.ttsBatch(list.map(x => x.text)));
+        const r = await oneAtATime(() => voice.ttsBatch(list.map(x => x.text), {ahead: true}));
         if (!r.ok) { warmedKeys.delete(key); continue; }
         localParts.set(key, {...r.clip, messageId: first.msgId, firstIdx: first.idx});
         warmed.push(key);
@@ -370,7 +375,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     },
     isUnlocked: () => unlocked,
     /** An app swap: silences this player's elements (they stay in `kept`) without telling the core or the app. */
-    detach() { sayGen++; ambientJob?.stop?.(); ambientJob = null; for (const el of [...slots.map(s => s.el), sayEl, earEl, ambientEl]) el.pause(); ambientOn = false; if (ambientSpans.length) ambientSpans.at(-1)[1] = Math.min(ambientSpans.at(-1)[1], Date.now()); },
+    detach() { sayGen++; ambientJob?.stop?.(); ambientJob = null; ambientPlaying = false; ambientEl.onplay = null; for (const el of [...slots.map(s => s.el), sayEl, earEl, ambientEl]) el.pause(); ambientOn = false; if (ambientSpans.length) ambientSpans.at(-1)[1] = Math.min(ambientSpans.at(-1)[1], Date.now()); },
     /** The waiting sound: a quiet phone ringback, made locally, played through the audio actor; `ambient(true)` starts it at once (after any sound playing), `ambient(false)` stops it at once. */
     ambient(on) {
       if (on === ambientOn) return;
@@ -454,7 +459,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     async warmSay(texts) {
       for (const t of texts.map(x => x.replace(/[_-]/g, ' '))) {
         if (sayCache.has(t) || navigator.onLine === false) continue;
-        const r = await oneAtATime(() => voice.ttsBatch([t]));
+        const r = await oneAtATime(() => voice.ttsBatch([t], {ahead: true}));
         if (r.ok) sayCache.set(t, r.clip);
       }
     },
