@@ -3,9 +3,9 @@
  * Every await goes through `w(label, promise, ms)`, so a hang is reported with what it was waiting for.
  * A 100 ms timer measures main-thread stalls; they are listed in the report.
  */
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=9b2c86ccf7';
-import {createVoice} from './voice.mjs?v=9b2c86ccf7';
-import {createRecorder} from './recorder.mjs?v=9b2c86ccf7';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=f704eefb2e';
+import {createVoice} from './voice.mjs?v=f704eefb2e';
+import {createRecorder} from './recorder.mjs?v=f704eefb2e';
 
 const cfg = JSON.parse(localStorage.getItem('zulip-voice-account') || 'null');
 const out = [];

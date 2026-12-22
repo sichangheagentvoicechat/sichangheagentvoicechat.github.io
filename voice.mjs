@@ -1,6 +1,6 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=9b2c86ccf7';
+import {t} from './i18n.mjs?v=f704eefb2e';
 const LOG_ENCODED_MAX = 8500;   // the encoded text of one part: the request message around it must stay under Zulip's 10000 characters
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;
@@ -151,7 +151,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     if (items.some(i => i.blob && !i.uri)) return {ok: false, error: t('err.upload')};
     const wire = packParts(items).map(i => i.blob ? {uri: i.uri} : {text: i.text});
     const r = await request('send', {topic, ...(streamId ? {streamId} : {}), ...(cancelWord ? {cancelWord} : {}), ...(commandWord ? {commandWord} : {}), ...(zhWords && Object.keys(zhWords).length ? {zhWords} : {}), ...(lang === 'zh' ? {lang} : {}), items: wire, attachment: wire.filter(i => i.uri).map(i => `[audio](${i.uri})`).join(' ')}, 90000, sendId, true);
-    return r.ok ? {ok: true, messageId: r.result.messageId, empty: !!r.result.empty, discarded: r.result.discarded} : r;
+    return r.ok ? {ok: true, messageId: r.result.messageId, empty: !!r.result.empty, discarded: r.result.discarded, kept: r.result.kept} : r;
   }
 
   const sttTimes = [];   // recent clips: `{at, roundTrip, work}` (work = the relay's transcription time, i.e. GPU contention)
@@ -219,7 +219,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     const form = new FormData(); form.append('file', blob, `recent-voice-${Date.now()}.tar`);
     const up = await zulip.call('POST', 'user_uploads', form, {timeoutMs: 60000});
     if (!up.ok) return {ok: false, error: up.error ?? t('err.upload')};
-    return request('log', {label, text, audio: up.data.uri}, 60000);
+    return request('log', {label, text, audio: up.data.uri, attachment: `[voice](${up.data.uri})`}, 60000)   // Zulip lets the service fetch only an upload a message links (HTTP 403 without it);
   }
 
   async function ping() {
