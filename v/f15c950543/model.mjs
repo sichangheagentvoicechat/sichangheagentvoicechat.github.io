@@ -1,5 +1,5 @@
 /** Conversation state (pure data, no DOM, no network): messages per topic, unread, play queues. */
-import {parseAgentMessage, messageChunks} from './text.mjs?v=5b3e31f114';
+import {parseAgentMessage, messageChunks} from './text.mjs?v=f15c950543';
 
 const parsedCache = new WeakMap();
 
