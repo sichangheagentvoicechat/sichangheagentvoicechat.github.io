@@ -1,26 +1,26 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=9b2c86ccf7';
-import {createLatency} from './latency.mjs?v=9b2c86ccf7';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=9b2c86ccf7';
-import {useCore} from './text.mjs?v=9b2c86ccf7';
-import {createVoice} from './voice.mjs?v=9b2c86ccf7';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=9b2c86ccf7';
-import {createPlayer} from './player.mjs?v=9b2c86ccf7';
-import {createModel, parsed, itemsOf} from './model.mjs?v=9b2c86ccf7';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=9b2c86ccf7';
-import {store} from './store.mjs?v=9b2c86ccf7';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=9b2c86ccf7';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=9b2c86ccf7';
-import {createReads} from './reads.mjs?v=9b2c86ccf7';
-import {createVoiceControl} from './voicecontrol.mjs?v=9b2c86ccf7';
-import {createDictation} from './dictation.mjs?v=9b2c86ccf7';
-import {rankTopics} from './grammar.mjs?v=9b2c86ccf7';
-import {createRecent, netKind} from './recent.mjs?v=9b2c86ccf7';
-import {shouldReport, reportText} from './playwait.mjs?v=9b2c86ccf7';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=9b2c86ccf7';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=9b2c86ccf7';
+import {createLog} from './log.mjs?v=003fec2f2a';
+import {createLatency} from './latency.mjs?v=003fec2f2a';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=003fec2f2a';
+import {useCore} from './text.mjs?v=003fec2f2a';
+import {createVoice} from './voice.mjs?v=003fec2f2a';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=003fec2f2a';
+import {createPlayer} from './player.mjs?v=003fec2f2a';
+import {createModel, parsed, itemsOf} from './model.mjs?v=003fec2f2a';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=003fec2f2a';
+import {store} from './store.mjs?v=003fec2f2a';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=003fec2f2a';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=003fec2f2a';
+import {createReads} from './reads.mjs?v=003fec2f2a';
+import {createVoiceControl} from './voicecontrol.mjs?v=003fec2f2a';
+import {createDictation} from './dictation.mjs?v=003fec2f2a';
+import {rankTopics} from './grammar.mjs?v=003fec2f2a';
+import {createRecent, netKind} from './recent.mjs?v=003fec2f2a';
+import {shouldReport, reportText} from './playwait.mjs?v=003fec2f2a';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=003fec2f2a';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=003fec2f2a';
 
-const BUILD = 'v2.0-9b2c86ccf7';
+const BUILD = 'v2.0-003fec2f2a';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -142,6 +142,7 @@ function renderFeed() {
   if (!messages.length) { const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty'; d.textContent = !current ? t('feed.choose') : loading === current ? t('feed.loading') : t('feed.none'); feed.append(d); }
   for (const m of messages) appendMessage(m);
   for (const l of locals.get(current) ?? []) feed.append(localEl(l));
+  drawClosing();
   pinBottom();
   $('agent-name').textContent = current ?? t('agent.choose');
   highlight();
@@ -185,6 +186,19 @@ function appendMessage(m) {
   const later = [...feed.querySelectorAll('.msg[data-id]')].find(n => +n.dataset.id > m.id);
   feed.insertBefore(node, later ?? feed.querySelector('[data-local]'));
 }
+
+/** A voice reply whose end word was heard, while its last words are transcribed: shown as being sent (`null`: it was sent or dropped). */
+let closingReply = null;
+function drawClosing() {
+  feed.querySelector('#closing-reply')?.remove();
+  if (!closingReply || closingReply.topic !== current) return;
+  const stick = atBottom(), node = mineEl(closingReply.text, 'sending', {});
+  node.id = 'closing-reply';
+  feed.querySelector('#empty')?.remove();
+  feed.append(node);
+  if (stick) feed.scrollTop = feed.scrollHeight;
+}
+function showClosing(text) { closingReply = text === null ? null : {topic: closingReply?.topic ?? current, text}; drawClosing(); }
 
 function localEl(l) {
   const node = mineEl(l.text, l.state, {retry: () => sendStep(l.state === 'failed' ? 5 : 7, [l.localId]), discard: () => { sendStep(6, [l.localId]); locals.set(current, locals.get(current).filter(x => x !== l)); renderFeed(); }});
@@ -404,7 +418,8 @@ function onNewAgentMessage(m) {
   const act = policy.arrival({hasItems: items.length > 0, speaking: vctl.userSpeaking(), blocked: vctl.sessionOpen() || dictation.active(), autoplay, hereRunning: !idle, unlocked: player.isUnlocked()});
   if (act === 'heard') reads.mark(READ.heard, [m.id]);   // nothing to hear
   else if (act === 'banner') showBanner(t('toast.tapListen'), 'tap', () => { player.unlock(); maybeAutoplay(); });
-  else if (act === 'append') { player.append(items); nav.msgs(current, planMsgs()); }   // the core moves the position through the appended message too
+  else if (act === 'append') { if (!player.queuedMsgIds().includes(m.id)) player.append(items);   // the core may have started this message's reading in `messageArrived` above (nvim: `queued`)
+    nav.msgs(current, planMsgs()); }   // the core moves the position through the appended message too
   else if (act === 'start') maybeAutoplay();
   // 'later': stays unread; the end of the speech, session or dictation autoplays it
   runSwitch(d);
@@ -539,6 +554,7 @@ function endOfQueue() {
  * succession only move the highlighted target, and the core's last target plays when they stop. Previous restarts the chunk if it played >2 s (unless `noRestart`).
  */
 function jump(direction, whole = false, noRestart = false, defer = false, count = 1) {
+  log('app', `skip ${direction * count}${whole ? ' message' : ''}`);
   navEv(`P ${Math.round(player.currentTime() * 1000)}`);
   // 🧑 "It wraps back when skipping next from the end ... Skipping forward at the end should just run out instead of wrapping to the beginning": the core goes only to an unread chunk or past the last heard one, else reading ends.
   const r = navAsk(`N ${whole ? 1 : 0} ${direction} ${count} ${noRestart ? 0 : 1} - ${defer ? 1 : 0}`);
@@ -576,7 +592,8 @@ setInterval(() => {
 const seen = () => ({status: player.position().status, inputOpen: vctl.sessionOpen() || dictation.active(), online: zulip.isOnline(), browserOnline: navigator.onLine, pausedAcrossSwap: pausedAcrossSwap()});
 /** Carries out the tap machine's answer (`tap.rs`); `tapped`: the message and chunk of a feed tap. */
 function doTap(act, tapped = {}) {
-  if (act === 'heldByInput') { flash('✕'); toast(t('toast.heldInput')); log('app', 'play tap during an input session: held'); }
+  if (act !== 'nothing') log('app', `tap${tapped.message ? ` on ${tapped.message.id}` : ''}: ${act}`);   // what started a reading must be in the log
+  if (act === 'heldByInput') { flash('✕'); toast(t('toast.heldInput')); }
   else if (act === 'pause') { player.pause(); flash('❚❚'); }
   else if (act === 'resume') { flash('▶'); player.resume(); }
   else if (act === 'resumeGated') { flash('▶'); resumeAfterPause(); }
@@ -606,7 +623,7 @@ function renderTransport({status, error, stopped = false}) {
   // Before the core hears of the idle: its beep holds a resume due now (the last chunk is reported ended only after this), see endOfQueueResumeDoesNotReplay.
   if (status === 'idle' && prevStatus === 'playing' && !stopped) { log('audio', 'queue finished: end beep'); vctl.queueEnd(); }
   if (status !== prevStatus) vctl.playback(status);
-  reportLoading(status);
+  reportLoading(player.position().status);   // the player's status now: the core's answer above may have changed it already (a nested report came first; this one is not older)
   $('play').dataset.state = status;
   try { navigator.mediaSession.playbackState = status === 'playing' || status === 'loading' ? 'playing' : status === 'paused' ? 'paused' : 'none'; } catch { /* unsupported */ }
   $('play').setAttribute('aria-label', status === 'playing' ? t('pause') : t('play'));
@@ -820,7 +837,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
 }
 
 const vctl = createVoiceControl({
-  core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
+  showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
 });
 const dictation = createDictation({
@@ -933,6 +950,12 @@ async function postLocal(l) {
   if (l.items) {
     const v = await voice.sendVoice({sendId: l.sendId, topic: topicOf(l.topic), streamId: streamOf(l.topic), items: l.items, cancelWord: vctl.cancelWord(), commandWord: vctl.commandWord(), zhWords: vctl.zhWords(), lang: getLang()});
     if (v.ok && v.empty) { cue('empty'); toast(v.discarded ? t('toast.cancelled') : t('toast.nothingRecognised')); }
+    // 🧑 2026-12-22 "fix this bug forever. Make sure it never comes back": words the relay discarded come back into that thread's compose box, never lost
+    if (v.ok && v.discarded && v.kept) {
+      const key = 'voice2-draft:' + l.topic, add = (d) => [String(d ?? '').trimEnd(), v.kept].filter(Boolean).join('\n');
+      if (l.topic === current) { draftEl.value = add(draftEl.value); autosize(); saveDraft(); } else store.set(key, add(store.get(key, '')));
+      log('app', `relay discarded the reply (${v.discarded}); its words are back in the compose box of ${l.topic}`);
+    }
     l.error = v.error;
     return sendStep(2, [l.localId], v.ok ? 0 : 1);
   }
@@ -1067,8 +1090,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=9b2c86ccf7'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=9b2c86ccf7'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=003fec2f2a'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=003fec2f2a'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1370,7 +1393,9 @@ if (handoff) {
   if (nowMsgId !== null) highlight();
   feed.scrollTop = handoff.scrollTop;
   if (handoff.dict) dictation.restore(handoff.dict);
-  setTimeout(() => vctl.resume(handoff.vc), 400);
+  // 🧑 2026-12-22 "random. Playing loading sound ... It's just idle": the restored core still believed the old player's audio was loading, and this player reports changes
+  // only; idle, it never said "not loading" and the waiting sound looped. After the restore it tells its own state once.
+  setTimeout(() => { vctl.resume(handoff.vc); loadingSent = null; reportLoading(player.position().status); log('audio', `loading told to the restored core: ${loadingSent}`); }, 400);
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${navCut() ? `; cut off at ${navCut().msgId}:${navCut().idx}` : ''}`);
 }

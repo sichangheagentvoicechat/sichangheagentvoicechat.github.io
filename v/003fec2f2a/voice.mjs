@@ -1,6 +1,7 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=9b2c86ccf7';
+import {t} from './i18n.mjs?v=003fec2f2a';
+import {clipSeconds} from './recorder.mjs?v=003fec2f2a';
 const LOG_ENCODED_MAX = 8500;   // the encoded text of one part: the request message around it must stay under Zulip's 10000 characters
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;
@@ -119,7 +120,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
   /** On-demand speech for several chunks in ONE request: `{ok: true, clip}` with `clip.texts`/`offsetsMs`; used when the service has no bundle.
    * `clip.req` (or `req` of a failure) says where the time went: `sentAt` (page clock), `attempts`, `late`, and the answering request's `roundTripMs`, `postMs` (posting the request),
    * the relay's `lagMs` (Zulip to relay), `queueMs`, `workMs` (rendering + encoding + upload; `synthMs` is the GPU part when the relay says) and `backMs` (the result's way back to this page). */
-  async function ttsBatch(texts) {
+  async function ttsBatch(texts, {ahead = false} = {}) {
     const sentAt = performance.now(), TIMEOUT = cfg.ttsTimeoutMs ?? 25000;
     const req = (r, attempts, late) => {
       const tm = r.result?.timings ?? {}, known = [r.postMs, tm.eventLagMs, tm.queueMs, tm.workMs].map(x => Number.isFinite(x) ? x : 0);
@@ -127,9 +128,9 @@ export function createVoice({zulip, cfg, log, onDelay}) {
         backMs: Number.isFinite(r.totalMs) ? Math.max(0, r.totalMs - known.reduce((a, b) => a + b, 0)) : undefined};
     };
     const ok = (r, attempts, late) => ({ok: true, clip: {...r.result, arrivedMs: Date.now(), req: req(r, attempts, late)}});
-    const first = await request('tts', {texts}, TIMEOUT, undefined, true, cfg.ttsLateMs ?? 90000);   // patient: a rate limit is waited out at the shared gate, never retried clip by clip
+    const first = await request('tts', {texts, ...(ahead ? {ahead: true} : {})}, TIMEOUT, undefined, true, cfg.ttsLateMs ?? 90000);   // patient: a rate limit is waited out at the shared gate, never retried clip by clip
     if (first.ok) return ok(first, 1, false);
-    const retry = request('tts', {texts}, TIMEOUT, undefined, true);   // a second request, while the first's late answer is still taken: whichever comes first plays
+    const retry = request('tts', {texts, ...(ahead ? {ahead: true} : {})}, TIMEOUT, undefined, true);   // a second request, while the first's late answer is still taken: whichever comes first plays
     const never = new Promise(() => {});
     const lateOk = first.late ? first.late.then(r => r?.ok ? r : never) : never;
     const r = await Promise.race([lateOk.then(x => ({x, late: true})), retry.then(x => ({x, late: false}))]);
@@ -151,7 +152,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     if (items.some(i => i.blob && !i.uri)) return {ok: false, error: t('err.upload')};
     const wire = packParts(items).map(i => i.blob ? {uri: i.uri} : {text: i.text});
     const r = await request('send', {topic, ...(streamId ? {streamId} : {}), ...(cancelWord ? {cancelWord} : {}), ...(commandWord ? {commandWord} : {}), ...(zhWords && Object.keys(zhWords).length ? {zhWords} : {}), ...(lang === 'zh' ? {lang} : {}), items: wire, attachment: wire.filter(i => i.uri).map(i => `[audio](${i.uri})`).join(' ')}, 90000, sendId, true);
-    return r.ok ? {ok: true, messageId: r.result.messageId, empty: !!r.result.empty, discarded: r.result.discarded} : r;
+    return r.ok ? {ok: true, messageId: r.result.messageId, empty: !!r.result.empty, discarded: r.result.discarded, kept: r.result.kept} : r;
   }
 
   const sttTimes = [];   // recent clips: `{at, roundTrip, work}` (work = the relay's transcription time, i.e. GPU contention)
@@ -174,7 +175,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     if (!up.ok) return {ok: false, error: up.error};
     for (let attempt = 0; attempt < 3; attempt++) {
       const r = await request('stt', {uri: up.data.uri, attachment: `[audio](${up.data.uri})`, ...(prompt ? {prompt} : {}), ...(kws ? {kws: true} : {}), ...(lang ? {lang} : {}), ...(noise ? {noise: true} : {})}, 60000, undefined, patient);
-      if (r.ok) { sttTimes.push({at: Date.now(), roundTrip: r.totalMs, work: r.result.timings?.workMs ?? 0, audioS: (blob.size - 44) / 32000}); if (sttTimes.length > 30) sttTimes.shift(); }
+      if (r.ok) { sttTimes.push({at: Date.now(), roundTrip: r.totalMs, work: r.result.timings?.workMs ?? 0, audioS: clipSeconds(blob)}); if (sttTimes.length > 30) sttTimes.shift(); }
       if (r.ok) return {ok: true, text: r.result.text.trim(), timings: {...r.result.timings, roundTripMs: r.totalMs}, noSpeechProb: r.result.noSpeechProb, avgLogprob: r.result.avgLogprob, kws: r.result.kws};
       if (attempt === 2) return r;
     }
@@ -219,7 +220,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     const form = new FormData(); form.append('file', blob, `recent-voice-${Date.now()}.tar`);
     const up = await zulip.call('POST', 'user_uploads', form, {timeoutMs: 60000});
     if (!up.ok) return {ok: false, error: up.error ?? t('err.upload')};
-    return request('log', {label, text, audio: up.data.uri}, 60000);
+    return request('log', {label, text, audio: up.data.uri, attachment: `[voice](${up.data.uri})`}, 60000)   // Zulip lets the service fetch only an upload a message links (HTTP 403 without it);
   }
 
   async function ping() {
