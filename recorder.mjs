@@ -3,7 +3,7 @@
  * Raw PCM through an AudioWorklet avoids MediaRecorder, whose chunks are not independently decodable and which is flaky on iOS.
  * Clips without speech are dropped.
  */
-import {t} from './i18n.mjs?v=f1e35feccf';
+import {t} from './i18n.mjs?v=7da9c0116b';
 const TARGET_HZ = 16000;
 const MAX_CLIP_S = 10;
 const PAUSE_MS = 700;
@@ -55,7 +55,9 @@ function mulaw(x) {
   return ~(sign | (exponent << 4) | ((magnitude >> (exponent + 3)) & 0x0f)) & 0xff;
 }
 
-function resampleToWav(frames, fromHz) {
+/** Seconds of audio in a clip made by `resampleToWav`: a 46-byte header, then one mu-law byte per sample. */
+export const clipSeconds = blob => (blob.size - 46) / TARGET_HZ;
+export function resampleToWav(frames, fromHz) {
   const total = frames.reduce((n, f) => n + f.length, 0);
   const flat = new Float32Array(total);
   let at = 0;

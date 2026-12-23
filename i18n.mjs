@@ -1,5 +1,5 @@
 /** Interface language: a small message catalog (en, zh), `t(key, params)`, and DOM helpers. The voice keywords and command grammar are English in both languages. */
-import {store} from './store.mjs?v=f1e35feccf';
+import {store} from './store.mjs?v=7da9c0116b';
 
 export const LANG_KEY = 'voice2-lang';
 const LANGS = ['en', 'zh'];

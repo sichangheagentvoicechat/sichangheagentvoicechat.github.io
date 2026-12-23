@@ -1,26 +1,26 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=f1e35feccf';
-import {createLatency} from './latency.mjs?v=f1e35feccf';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=f1e35feccf';
-import {useCore} from './text.mjs?v=f1e35feccf';
-import {createVoice} from './voice.mjs?v=f1e35feccf';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=f1e35feccf';
-import {createPlayer} from './player.mjs?v=f1e35feccf';
-import {createModel, parsed, itemsOf} from './model.mjs?v=f1e35feccf';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=f1e35feccf';
-import {store} from './store.mjs?v=f1e35feccf';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=f1e35feccf';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=f1e35feccf';
-import {createReads} from './reads.mjs?v=f1e35feccf';
-import {createVoiceControl} from './voicecontrol.mjs?v=f1e35feccf';
-import {createDictation} from './dictation.mjs?v=f1e35feccf';
-import {rankTopics} from './grammar.mjs?v=f1e35feccf';
-import {createRecent, netKind} from './recent.mjs?v=f1e35feccf';
-import {shouldReport, reportText} from './playwait.mjs?v=f1e35feccf';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=f1e35feccf';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=f1e35feccf';
+import {createLog} from './log.mjs?v=7da9c0116b';
+import {createLatency} from './latency.mjs?v=7da9c0116b';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=7da9c0116b';
+import {useCore} from './text.mjs?v=7da9c0116b';
+import {createVoice} from './voice.mjs?v=7da9c0116b';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=7da9c0116b';
+import {createPlayer} from './player.mjs?v=7da9c0116b';
+import {createModel, parsed, itemsOf} from './model.mjs?v=7da9c0116b';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=7da9c0116b';
+import {store} from './store.mjs?v=7da9c0116b';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=7da9c0116b';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=7da9c0116b';
+import {createReads} from './reads.mjs?v=7da9c0116b';
+import {createVoiceControl} from './voicecontrol.mjs?v=7da9c0116b';
+import {createDictation} from './dictation.mjs?v=7da9c0116b';
+import {rankTopics} from './grammar.mjs?v=7da9c0116b';
+import {createRecent, netKind} from './recent.mjs?v=7da9c0116b';
+import {shouldReport, reportText} from './playwait.mjs?v=7da9c0116b';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=7da9c0116b';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=7da9c0116b';
 
-const BUILD = 'v2.0-f1e35feccf';
+const BUILD = 'v2.0-7da9c0116b';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -418,7 +418,8 @@ function onNewAgentMessage(m) {
   const act = policy.arrival({hasItems: items.length > 0, speaking: vctl.userSpeaking(), blocked: vctl.sessionOpen() || dictation.active(), autoplay, hereRunning: !idle, unlocked: player.isUnlocked()});
   if (act === 'heard') reads.mark(READ.heard, [m.id]);   // nothing to hear
   else if (act === 'banner') showBanner(t('toast.tapListen'), 'tap', () => { player.unlock(); maybeAutoplay(); });
-  else if (act === 'append') { player.append(items); nav.msgs(current, planMsgs()); }   // the core moves the position through the appended message too
+  else if (act === 'append') { if (!player.queuedMsgIds().includes(m.id)) player.append(items);   // the core may have started this message's reading in `messageArrived` above (nvim: `queued`)
+    nav.msgs(current, planMsgs()); }   // the core moves the position through the appended message too
   else if (act === 'start') maybeAutoplay();
   // 'later': stays unread; the end of the speech, session or dictation autoplays it
   runSwitch(d);
@@ -1087,8 +1088,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=f1e35feccf'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=f1e35feccf'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=7da9c0116b'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=7da9c0116b'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
