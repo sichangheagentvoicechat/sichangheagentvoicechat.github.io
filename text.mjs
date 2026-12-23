@@ -2,7 +2,7 @@
  * Pure text logic shared by the browser client and the relay. Message chunking and speech text are the Rust core's (`core/src/chunk.rs`, one implementation for the web app,
  * the relay's pre-render and nvim_zulip); this file calls it: `useCore(core)` (the page's `loadCore()`, or `loadNodeCore()` in Node) before any chunking.
  */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=89f6b1367e';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=003fec2f2a';
 
 /** U+2029 PARAGRAPH SEPARATOR, appended to the speech of a paragraph's last chunk; speech_clean.split_paragraph_mark and wtts read it. */
 export const PARAGRAPH_END = '\u2029';
@@ -221,9 +221,9 @@ const COMMAND_VOCAB = new Set('attention potato tornado katana tomato macaroni b
 /** Chinese hearings of the start word "attention" by the server's recognizer (2026-11-30 logs: 二天神). */
 export const START_ZH = /^(二天神|二天身|爱天神|阿天神|额天神|艾天神|阿腾神|二腾神)[。.,，!！、]*/;
 const syllables = w => (soundKey(w).match(/a/g) ?? []).length;
-/** `w` (lowercase letters) is the cancel word: itself, or a sound-alike with the same number of syllables (the core's `is_cancel_word`). */
+/** `w` (lowercase letters) is the cancel word (or the command word, by the same rule): itself, or a sound-alike with the same number of syllables (the core's `is_cancel_word`). */
 export function isCancelWord(w, cancel) { return !!w && (w === cancel || (soundsLikeWord(cancel, [w]) && syllables(w) === syllables(cancel))); }
-export function assembleReply(texts, {cancelWord = 'tornado', commandWord = 'potato'} = {}) {
+export function assembleReply(texts, {cancelWord = ROLE_TOKEN.cancel, commandWord = ROLE_TOKEN.command} = {}) {
   const tokens = t => t.split(/\s+/).filter(Boolean), flat = w => w.toLowerCase().replace(/[^a-z]/g, '');
   const parts = [];
   for (const raw of texts) {
@@ -234,7 +234,7 @@ export function assembleReply(texts, {cancelWord = 'tornado', commandWord = 'pot
     if (words.some(w => soundsLikeWord('kangaroo', [flat(w)]))) return {text: '', discard: true, why: 'retired end word (command speech)'};   // "kangaroo" no longer ends a reply: hearing it (Cangaroo, Canguro) means control speech, so nothing is sent
     // 🧑 2026-11-30 "the start word being included in the message and being included as Chinese, 二天神": a leading start word (or its Chinese hearing) is never reply text
     if (!parts.length) { while (words.length && START_ZH.test(words[0])) { const rest = words[0].replace(START_ZH, ''); if (rest) { words[0] = rest; break; } words.shift(); } const c = leadingControlCount('attention', words); if (c) words.splice(0, c); }
-    const at = words.findIndex(w => flat(w) === commandWord || soundsLikeWord(commandWord, [flat(w)]));
+    const at = words.findIndex(w => isCancelWord(flat(w), commandWord));
     const kept = stripTrailingControl(removeControlWords(stripTrailingControl(at >= 0 ? words.slice(0, at) : words, 'tomato', ['over'])), 'kangaroo');
     if (kept.length) parts.push(kept.join(' '));
   }
@@ -251,6 +251,7 @@ export function assembleReply(texts, {cancelWord = 'tornado', commandWord = 'pot
 // ---- Chinese control words ----
 // 🧑 "switching to 中文 uses the Chinese defaults (启动口令/发布指令/发射完毕/全部作废)". In Chinese, a control word is matched by sound (toneless pinyin, any reading of a
 // polyphone), then replaced by its role's internal token, so the rest of the voice logic (written for "attention"/"potato"/"tomato"/"tornado") works unchanged.
+// 🧑 2026-12-23 "I guess it makes sense to swap" the command and cancel words: the spotter misses "potato" 4 times in 10 and "tornado" 1 in 8, and the command word is said far more often.
 export const ROLE_TOKEN = {start: 'attention', command: 'potato', end: 'tomato', cancel: 'tornado'};
 export const ZH_DEFAULTS = {start: '启动口令', command: '发布指令', end: '发射完毕', cancel: '全部作废'};
 export const hasHan = t => /[\u3400-\u9fff]/.test(t ?? '');
@@ -283,10 +284,11 @@ export function replaceZhWord(text, word, token) {
   }
   return out.join('').replace(/ +/g, ' ').trim();
 }
-/** `text` with the Chinese control words in `words` (role -> word, from the settings) replaced by their roles' internal tokens. */
-export function canonZh(text, words) {
+/** `text` with the Chinese control words in `words` (role -> word, from the settings) replaced by their roles' internal tokens (`tokens`: those the sender of the
+ * text uses, role -> token: a page from before or after a change of the default words is read by its own). */
+export function canonZh(text, words, tokens = {}) {
   if (!words || !hasHan(text)) return text;
   let t = text;
-  for (const [role, w] of Object.entries(words)) if (ROLE_TOKEN[role] && hasHan(w)) t = replaceZhWord(t, w, ROLE_TOKEN[role]);
+  for (const [role, w] of Object.entries(words)) if (ROLE_TOKEN[role] && hasHan(w)) t = replaceZhWord(t, w, tokens[role] ?? ROLE_TOKEN[role]);
   return t;
 }

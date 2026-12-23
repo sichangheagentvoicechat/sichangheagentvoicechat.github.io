@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=89f6b1367e';
-import {createKeywordSpotter} from './kws.mjs?v=89f6b1367e';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=89f6b1367e';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=89f6b1367e';
-import {$, toast} from './chrome.mjs?v=89f6b1367e';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=89f6b1367e';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=89f6b1367e';
+import {createRecorder, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=003fec2f2a';
+import {createKeywordSpotter} from './kws.mjs?v=003fec2f2a';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=003fec2f2a';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=003fec2f2a';
+import {$, toast} from './chrome.mjs?v=003fec2f2a';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=003fec2f2a';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=003fec2f2a';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -41,7 +41,9 @@ export function createVoiceControl(ctx) {
   const OLD_DEFAULTS = {start: ['pause'], command: ['katana'], end: ['over', 'kangaroo', 'rule'], cancel: ['bamboo', 'macaroni']};
   const roleDefault = role => getLang() === 'zh' ? ZH_DEFAULTS[role] : ROLE_TOKEN[role];
   const savedWord = role => { const v = String(store.get(ROLE_KEY[role], '') ?? '').trim(), low = v.toLowerCase(); return !v || low === ROLE_TOKEN[role] || v === ZH_DEFAULTS[role] || OLD_DEFAULTS[role].includes(low) ? '' : v; };
-  const shownWord = role => savedWord(role) || roleDefault(role);
+  const chosenWord = role => savedWord(role) || roleDefault(role);
+  // one word cannot be both (a saved "potato" from before the swap of 2026-12-23, or only one of the two changed back yet): the defaults then
+  const shownWord = role => ['command', 'cancel'].includes(role) && chosenWord('command').toLowerCase() === chosenWord('cancel').toLowerCase() ? roleDefault(role) : chosenWord(role);
   const internalWord = role => { const w = shownWord(role); return hasHan(w) ? ROLE_TOKEN[role] : normalize(w) || ROLE_TOKEN[role]; };
   const zhWords = () => Object.fromEntries(Object.keys(ROLE_KEY).map(r => [r, shownWord(r)]).filter(([, w]) => hasHan(w)));
   const commandWord = () => internalWord('command');
@@ -445,8 +447,9 @@ export function createVoiceControl(ctx) {
     resume(s) {
       if (!s) return;
       const before = bits(), acts = s.core ? vcore.load(s.core) : null;
-      if (!acts) { if (voiceControl && (s.session || s.command)) { vs(TAG.voiceOn, '', 1); vs(TAG.keyword, '', s.session ? KW.ATTENTION : KW.POTATO, Date.now()); } return; }   // a snapshot of another version or none: the open mode is opened again by its word
+      if (!acts) { if (voiceControl && (s.session || s.command)) { vs(TAG.voiceOn, '', 1); vs(TAG.keyword, '', s.session ? KW.ATTENTION : KW[commandWord().toUpperCase()] ?? KW.TORNADO, Date.now()); } return; }   // a snapshot of another version or none: the open mode is opened again by its word
       ({base = '', lastText = ''} = {base: s.base, lastText: s.lastText});
+      pushConfig();   // the state brings the settings of the version it was saved in: the words of this one count (2026-12-23, the swapped defaults)
       for (const act of acts) perform(act);   // the timers that were pending go on with what remained of them
       syncAfter(before);
       if (voiceControl) vs(TAG.voiceOn, '', 1);   // utterance numbers start again in this version; an open session stays open
