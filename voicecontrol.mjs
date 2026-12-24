@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=15bcee2b4e';
-import {createKeywordSpotter} from './kws.mjs?v=15bcee2b4e';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=15bcee2b4e';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=15bcee2b4e';
-import {$, toast} from './chrome.mjs?v=15bcee2b4e';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=15bcee2b4e';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=15bcee2b4e';
+import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=213b6276b7';
+import {createKeywordSpotter} from './kws.mjs?v=213b6276b7';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=213b6276b7';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=213b6276b7';
+import {$, toast} from './chrome.mjs?v=213b6276b7';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=213b6276b7';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=213b6276b7';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -308,12 +308,12 @@ export function createVoiceControl(ctx) {
    * behind the open one are transcribed again as one recording (at most JOIN_MAX_MS); the core takes the new text only where it says the same (`rejoin`).
    * Wrong stops at pauses inside sentences fall from 15 of 18 to 3 of 17 (real hesitations). It takes the recognizer about 5 s, and as a normal job it made the last 2 s of a reply wait
    * 3.7 s longer (M1, 2026-12-24): so it is a background job, which lets every other clip go first (wstt with `--background`), and starts once the human has talked on for JOIN_AFTER_MS.
-   * Off until the wait is measured again there; `voice2-join` true turns it on. */
+   * Measured again there with that: a 2 s clip takes 0.89 s behind a join, 0.88 s alone, so it is on; `voice2-join` false turns it off. */
   const JOIN_MAX_MS = 20000, JOIN_AFTER_MS = 1000, JOIN_RETRY_MS = 300;
   let joinTimer = 0, joinDue = false, talkingSince = 0, talking = null;   // `talking`: the utterance now spoken, null once its clip is there
   let joinedPart = null, joining = false;   // {first, last, blobs, ms}: the final pieces up to the newest, as far as they go in one recording
   function rejoin(blob, meta, utt) {
-    if (store.get('voice2-join', false) !== true || !sessionOpen() || (bits() & STATE.command)) return;
+    if (store.get('voice2-join', true) === false || !sessionOpen() || (bits() & STATE.command)) return;
     const prev = joinedPart && joinedPart.last === utt - 1 && joinedPart.ms + meta.ms <= JOIN_MAX_MS ? joinedPart : null;
     joinedPart = prev ? {first: prev.first, last: utt, blobs: [...prev.blobs, blob], ms: prev.ms + meta.ms} : {first: utt, last: utt, blobs: [blob], ms: meta.ms};
     joinDue = !!prev; planJoin();
