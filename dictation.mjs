@@ -1,7 +1,7 @@
 /** Manual dictation from the composer's microphone button: clips are transcribed into the draft; "send" goes at once (unfinished clips as audio). */
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=213b6276b7';
-import {t, getLang} from './i18n.mjs?v=213b6276b7';
-import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=213b6276b7';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=a306be2fe0';
+import {t, getLang} from './i18n.mjs?v=a306be2fe0';
+import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=a306be2fe0';
 
 /** ctx: {policy (`../core/src/app.rs`: the draft text, when it is finished, what follows, the retry delay), log, player, voice, recorder(), draft, autosize(), saveDraft(), voiceDown(), isLive(), resumeAfterPause(), maybeAutoplay(), send(), sendLocal(text, items)} */
 export function createDictation(ctx) {

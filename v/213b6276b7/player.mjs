@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=7da9c0116b';
-import {pace as createPace} from './vcore.mjs?v=7da9c0116b';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=7da9c0116b';
+import {speechLang} from './i18n.mjs?v=213b6276b7';
+import {pace as createPace} from './vcore.mjs?v=213b6276b7';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=213b6276b7';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -47,11 +47,15 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   // started the reading paused and it stayed paused). It goes on as soon as the line is free; a pause the human or the core asked for (`PAUSE`) is never undone here.
   let gateHeld = false;
   function releaseGateHold() { if (gateHeld && status === 'paused' && mayPlay() && !saying) { log('audio', 'hold over: resuming'); feed(RESUME); } }
+  const playingOn = new Map();   // element -> ends the sound now on it
   /** Plays `url` on `el`; resolves when it ends, is paused (cancel), fails, or overruns `ms` by 1.5 s. */
   const playToEnd = (el, url, ms, job) => new Promise(done => {
-    const fin = () => { el.onended = el.onerror = el.onpause = null; clearTimeout(t); done(); };
+    playingOn.get(el)?.();   // a sound still on the element is over
+    const fin = () => { if (playingOn.get(el) === fin) { playingOn.delete(el); el.onended = el.onerror = el.onpause = null; } clearTimeout(t); done(); };
     const t = setTimeout(fin, ms + 1500);
-    el.src = url; el.onended = el.onerror = el.onpause = fin;
+    playingOn.set(el, fin); job.stop = fin;
+    // events come late: one of the sound before this on the element finds it playing, and is not this sound's end
+    el.src = url; el.onended = el.onerror = el.onpause = () => { if (el.ended || el.paused || el.error) fin(); };
     el.play().catch(fin); job.start(ms);
   });
   const sayEl = audio.say, earEl = audio.ear, ambientEl = Object.assign(audio.ambient, {loop: true, volume: 0});   // the waiting sound (generated locally on first use)
@@ -239,8 +243,13 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     if (myGen !== gen()) return {stale: true};
     if (!r.ok) { if (!r.timedOut) clips.delete(i); return {error: r.error}; }
     wait.mark('audio-url', r.bundle.part.id.slice(-18));
+    // 🧑 "Sometimes the web app takes forever to. Play a play playback." (reports 2026-12-23 21:23, 21:36, 21:48): the link was as old as the clip's preparation (68-123 s; it lives about
+    // a minute), the load failed and the speech was made again. An old link is renewed here; a fresh one costs nothing.
+    const link = await voice.clipUrl(r.bundle.part, URL_FRESH_MS);
+    if (myGen !== gen()) return {stale: true};
+    if (!link.ok) { clips.delete(i); return {error: link.error}; }   // the retry looks again, and has the speech made if the clip is gone (`clipFor`)
     const slot = victim();
-    const loaded = await load(slot, r.url, pace.audioLoadMs(deadline - Date.now()));   // a floor after a late render (`MIN_AUDIO_LOAD_MS`)
+    const loaded = await load(slot, link.url, pace.audioLoadMs(deadline - Date.now()));   // a floor after a late render (`MIN_AUDIO_LOAD_MS`)
     wait.mark(loaded === true ? 'canplay' : loaded === 'timeout' ? 'load-timeout' : 'load-failed');
     if (myGen !== gen()) return {stale: true};
     if (loaded === 'timeout') { clips.delete(i); return {error: 'audio load timed out'}; }   // the clip itself is fine: the retry loads it again, no new speech
@@ -251,6 +260,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
 
   /** Once the playing bundle is fully buffered, loads the next bundle into the idle slot so the hand-over is instant and survives a dead network. */
   let warming = false, pausedMs = null;
+  const unloadable = new Set();   // bundles that failed to load ahead: not tried again at every tick (25 times a second), only when they are played
   async function warmNext() {
     if (warming || !active || status !== 'playing') return;
     const el = active.el;
@@ -259,16 +269,19 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     warming = true;
     for (const at of pace.warm(keysFrom(from))) {
       const i = from + at, bundle = items[i] && bundleOf(items[i]);
-      if (!bundle || slots.some(s => s.bundleId === variantId(bundle.part) && s.ready)) continue;
+      if (!bundle || unloadable.has(bundle.part.id) || slots.some(s => s.bundleId === variantId(bundle.part) && s.ready)) continue;
       // 🧑 "The speech now. Repeats the first half of agent messages. And then ... it just cuts off": pre-loading picked its slot before an await, and playback could load another
       // bundle into the same slot meanwhile; pre-loading then labelled the slot with its own bundle, so playback later seeked inside the wrong audio. It now picks the slot after the
       // wait, skips slots mid-load, and labels the slot only if its own URL is still the one loaded there.
-      const r = await clipFor(i).url;
+      const made = await clipFor(i).url, link = made.ok ? await voice.clipUrl(made.bundle.part, URL_FRESH_MS) : made;   // the link may be older than it lives
+      const r = link.ok ? {...made, url: link.url} : link;
       const idle = slots.filter(s => s !== active && !(s.loadingUrl && !s.ready)).sort((a, b) => (a.ready ? 1 : 0) - (b.ready ? 1 : 0) || a.used - b.used)[0];
       // 🧑 log 2026-11-22 21:14 (same complaint): clipFor(i) is cached, so r.url can be an older bundle (a local batch) while bundleOf(items[i]) is now the service's newer one; the slot was
       // labelled with the newer bundle but held the older audio, so playback seeked with the wrong timeline. The label now always comes from the bundle whose URL was loaded.
       if (!r.ok || slots.some(s => s.bundleId === variantId(r.bundle.part) && s.ready)) continue;
-      if (idle && await load(idle, r.url) === true && idle.loadingUrl === r.url && idle !== active) { idle.ready = true; idle.bundleId = variantId(r.bundle.part); idle.used = Date.now(); log('audio', `warmed ${r.bundle.part.id.slice(-18)}`); }
+      const loaded = idle ? await load(idle, r.url) : null;
+      if (loaded === false) { unloadable.add(r.bundle.part.id); if (unloadable.size > 50) unloadable.delete(unloadable.values().next().value); }
+      if (loaded === true && idle.loadingUrl === r.url && idle !== active) { idle.ready = true; idle.bundleId = variantId(r.bundle.part); idle.used = Date.now(); log('audio', `warmed ${r.bundle.part.id.slice(-18)}`); }
     }
     warming = false;
   }
@@ -382,7 +395,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     unlock() {
       if (!unlocked) {
         unlocked = audio.unlocked = true;
-        for (const e of [sayEl, earEl]) { e.src = SILENCE; e.play().then(() => e.pause(), () => {}); }
+        for (const e of [sayEl, earEl]) { e.src = SILENCE; e.play().then(() => { if (e.src === SILENCE) e.pause(); }, () => {}); }   // not a sound that has started on it since
         for (const slot of slots) if (slot !== active && !slot.ready) { slot.el.src = SILENCE; slot.el.play().then(() => { if (slot.el.src === SILENCE) slot.el.pause(); }, err => { if (err.name === 'NotAllowedError') unlocked = false; }); }
         log('audio', 'unlocked by gesture');
       }
