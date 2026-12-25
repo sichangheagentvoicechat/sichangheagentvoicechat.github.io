@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=536747464c';
-import {createKeywordSpotter} from './kws.mjs?v=536747464c';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=536747464c';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=536747464c';
-import {$, toast} from './chrome.mjs?v=536747464c';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=536747464c';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=536747464c';
+import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=59b31c30b4';
+import {createKeywordSpotter} from './kws.mjs?v=59b31c30b4';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=59b31c30b4';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=59b31c30b4';
+import {$, toast} from './chrome.mjs?v=59b31c30b4';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=59b31c30b4';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=59b31c30b4';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -71,10 +71,12 @@ export function createVoiceControl(ctx) {
 
   const bits = () => vcore.state();
   const sessionOpen = () => !!(bits() & STATE.session);
+  /** A session that holds the reading: not one that only waits for the transcript of a reply already said. */
+  const holdsReading = () => (bits() & (STATE.session | STATE.tail)) === STATE.session;
   const suspended = () => !!(bits() & STATE.suspended);
   const choiceOpen = () => !!(bits() & STATE.choice);
   /** One gate: manual dictation, an open session, an utterance being captured or transcribed, a sound, an open question, a pause. No playback starts while it is true. */
-  const userSpeaking = () => ctx.dictating() || utterancePending || !!(bits() & (STATE.session | STATE.choice | STATE.suspended | STATE.sound));
+  const userSpeaking = () => ctx.dictating() || (utterancePending && !(bits() & STATE.tail)) || holdsReading() || !!(bits() & (STATE.choice | STATE.suspended | STATE.sound));
   /** The words of the open reply, saved beside the drafts: a reload of the page (or the phone ending the app) puts them in the box again (playtest 2026-12-23 `page_reload_during_input`). */
   const saveOpen = () => store.set('voice2-open-reply', lastText && sessionOpen() ? {topic: baseThread ?? ctx.current?.(), text: joined(base, lastText)} : null);
   const setDraft = text => { draft.value = text; ctx.autosize(); };
@@ -105,6 +107,8 @@ export function createVoiceControl(ctx) {
     syncAfter(before);
     while (!performing && raised.length) vs(...raised.shift());
   }
+  /** Reads what is unread while the reply only waits for its transcript, once the done tone and any speech after it are over. */
+  function readOn() { if (!(bits() & STATE.tail)) return; if (userSpeaking()) setTimeout(readOn, 100); else ctx.maybeAutoplay(); }
   /** What follows any change of the core's state: the shell's own state (hold, local commands, recorder modes, UI) follows the bits. `before`: the bits before the change. */
   function syncAfter(before) {
     const after = bits();
@@ -114,9 +118,16 @@ export function createVoiceControl(ctx) {
       // 🧑 2026-12-25 "optimize it such that the things after the start keyword is very accurately preserved": the clip was cut here, in the middle of a command said straight through the word
       recorder.setPieceMode(false); recorder.keepRecent(COMMAND_WORD_KEEP_MS);
     }
-    recorder.setReplyMode(!!(after & STATE.session)); if (!(after & STATE.session) || (after & STATE.command)) recorder.setPieceMode(false); else if (!(before & STATE.session)) recorder.setPieceMode(true);
+    // the reply is said: what waits unread is read now, also when nothing had been read before it (the core then knows of nothing to resume)
+    if (!(before & STATE.tail) && (after & STATE.tail)) setTimeout(readOn, 0);
+    // once the reply is said the recorder listens as outside a session: the rest of the end word ("-to", 0.1 s) stayed open for 1.1 s as a new part of the reply and held the reading
+    const taking = b => (b & STATE.session) && !(b & STATE.tail);
+    recorder.setReplyMode(!!taking(after)); if (!taking(after) || (after & STATE.command)) recorder.setPieceMode(false); else if (!taking(before)) recorder.setPieceMode(true);
     if (!(after & STATE.session)) { blobs.clear(); pieceUtt.clear(); if (closing) endClosing(); if (before & STATE.session) { lastText = ''; saveOpen(); } }
     vcUi();
+    // speech that goes on from before the start word, whose onset went with an earlier clip (cut at 10 s): the core learns that the reply has words coming, else the end word found nothing
+    // said and the reply went, or was dropped, without waiting for them
+    if (taking(after) && !taking(before) && !(after & STATE.command) && lastOnsetUtt === null && recorder.inUtterance()) { lastOnsetUtt = ++utteranceCount; replyUtts.add(lastOnsetUtt); vs(TAG.onset, '', lastOnsetUtt); }
   }
   const sendWithFailedAudio = (text, topic, b = base) => {
     const items = [];
@@ -282,7 +293,7 @@ export function createVoiceControl(ctx) {
   }
   /** The recorder dropped the clip of the speech just reported (under 250 ms of speech): the core hears that it is over, else it counts the human as speaking (no waiting sound, reading held). */
   function onDropped() {
-    if (lastOnsetUtt === null || lastOnsetUtt === undefined || (bits() & (STATE.session | STATE.choice))) return;
+    if (lastOnsetUtt === null || lastOnsetUtt === undefined || holdsReading() || (bits() & STATE.choice)) return;
     const utt = lastOnsetUtt; lastOnsetUtt = null;
     log('vc', `speech ${utt} was too short for a clip: over`);
     vs(TAG.failed, '', utt); utteranceDone();
@@ -299,7 +310,7 @@ export function createVoiceControl(ctx) {
     if (meta.early) clipUtt = {clip: meta.clip, utt};
     return utt;
   }
-  const threadLines = () => model.threads().map(t => [t.name, t.maxId, t.unread, t.prio ?? '', +t.closed, +t.urgent].join('\t')).join('\n');   // the core orders and filters them
+  const threadLines = () => model.threads().map(t => [t.name, t.maxId, t.unread, t.prio ?? '', +t.closed, +t.urgent, +t.old].join('\t')).join('\n');   // the core orders and filters them
   function finalText(utt, text, speechMs, noSpeech, logprob) { vs(TAG.threads, threadLines()); vs(TAG.final, text, utt, speechMs, noSpeech, logprob); }
 
   /** Every start-word clip costs a Zulip upload plus messages: cap them, and back off in a noisy room instead of exhausting the rate limit. */
@@ -464,6 +475,7 @@ export function createVoiceControl(ctx) {
 
   return {
     recorder, kws: kwsSpotter, userSpeaking, prebuildCommands, cancelWord, commandWord, zhWords, shownWord,
+    retireBefore: (ids, timeOf) => vcore.retireBefore(ids, timeOf),
     /** Where opening `name` goes (urgent-channel threads redirect to the agent's thread): the core's answer, or null. */
     redirect(name) { vs(TAG.threads, threadLines()); return vcore.redirect(name); },
     /** A switch happened (any way): the core clicks or says "Now on X", then reading follows. */
@@ -483,7 +495,7 @@ export function createVoiceControl(ctx) {
     suspended,
     /** For tests and the debug page: what the device or the transcript would deliver. */
     hear: {clip: onCommandClip, speech: onBarge, keyword: onKwsHit, commands: text => finalText(++utteranceCount, text, 800, 0, 0), on: () => { if (voiceControl) return; ctx.turn.take(); voiceControl = true; vs(TAG.voiceOn, '', 1); }, onset: utt => vs(TAG.onset, '', utt), failed: utt => vs(TAG.failed, '', utt)},
-    sessionOpen,
+    sessionOpen, holdsReading,
     /** 🧑 2026-12-06 "the core owns every sound": the app asks for an earcon (`updated`, `interrupted`, `disconnected`, `limited`, `nothing`, `error`, `tick`, ...) and the core queues, drops or plays it. */
     cue: kind => vs(TAG.cue, kind),   // spoken by the core: `upload_failed`, `transcribe_failed`, `no_previous`, `no_other`, `nothing`, `updated`, `limited`, ...; `interrupted` throttled by the core; `error` plays nothing
     /** The reading's audio is loading or retrying (or no longer): the core starts the waiting sound after 150 ms, never offline, in a session, while dictating or over speech. */
