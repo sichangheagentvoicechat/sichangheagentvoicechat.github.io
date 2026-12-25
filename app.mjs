@@ -1,27 +1,27 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=c427c7e009';
-import {createLatency} from './latency.mjs?v=c427c7e009';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=c427c7e009';
-import {useCore} from './text.mjs?v=c427c7e009';
-import {createVoice} from './voice.mjs?v=c427c7e009';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=c427c7e009';
-import {createPlayer} from './player.mjs?v=c427c7e009';
-import {createTurn} from './turn.mjs?v=c427c7e009';
-import {createModel, parsed, itemsOf} from './model.mjs?v=c427c7e009';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=c427c7e009';
-import {store} from './store.mjs?v=c427c7e009';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=c427c7e009';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=c427c7e009';
-import {createReads} from './reads.mjs?v=c427c7e009';
-import {createVoiceControl} from './voicecontrol.mjs?v=c427c7e009';
-import {createDictation} from './dictation.mjs?v=c427c7e009';
-import {rankTopics} from './grammar.mjs?v=c427c7e009';
-import {createRecent, netKind} from './recent.mjs?v=c427c7e009';
-import {shouldReport, reportText} from './playwait.mjs?v=c427c7e009';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=c427c7e009';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=c427c7e009';
+import {createLog} from './log.mjs?v=536747464c';
+import {createLatency} from './latency.mjs?v=536747464c';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=536747464c';
+import {useCore} from './text.mjs?v=536747464c';
+import {createVoice} from './voice.mjs?v=536747464c';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=536747464c';
+import {createPlayer} from './player.mjs?v=536747464c';
+import {createTurn} from './turn.mjs?v=536747464c';
+import {createModel, parsed, itemsOf} from './model.mjs?v=536747464c';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=536747464c';
+import {store} from './store.mjs?v=536747464c';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=536747464c';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=536747464c';
+import {createReads} from './reads.mjs?v=536747464c';
+import {createVoiceControl} from './voicecontrol.mjs?v=536747464c';
+import {createDictation} from './dictation.mjs?v=536747464c';
+import {rankTopics} from './grammar.mjs?v=536747464c';
+import {createRecent, netKind} from './recent.mjs?v=536747464c';
+import {shouldReport, reportText} from './playwait.mjs?v=536747464c';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=536747464c';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=536747464c';
 
-const BUILD = 'v2.0-c427c7e009';
+const BUILD = 'v2.0-536747464c';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -414,8 +414,7 @@ function onNewAgentMessage(m) {
   if (reads.arrived(m)) { log('app', `replacement ${m.id} of a read message with the same text: marked read`); return; }
   lat.begin('play:' + m.id, 'playback', performance.now() - Math.max(0, Date.now() - m.timestamp * 1000));   // starts at the server's timestamp
   lat.stage('play:' + m.id, 'to-client');
-  const items = itemsOf(m), idle = player.position().status === 'idle';
-  const d = directives.arrived(m.id, parsed(m).switchTo, {items: items.length > 0, read: !!m.flags?.includes('read'), idle});
+  const items = itemsOf(m), idle = player.position().status === 'idle', read = !!m.flags?.includes('read');
   // the core decides (`app.rs` `arrival`, DESIGN step 5): a reading here goes on through it, else autoplay starts one; this page carries it out
   const act = policy.arrival({hasItems: items.length > 0, speaking: vctl.userSpeaking(), blocked: vctl.sessionOpen() || dictation.active(), autoplay, hereRunning: !idle, unlocked: player.isUnlocked()});
   if (act === 'heard') reads.mark(READ.heard, [m.id]);   // nothing to hear
@@ -424,7 +423,26 @@ function onNewAgentMessage(m) {
     nav.msgs(current, planMsgs()); }   // the core moves the position through the appended message too
   else if (act === 'start') maybeAutoplay();
   // 'later': stays unread; the end of the speech, session or dictation autoplays it
-  runSwitch(d);
+  offerDirective(m, {willRead: act === 'start' || act === 'append' || (act === 'later' && autoplay), idle, read});
+}
+
+/** The answer to the human's own "new chat" or "new agent": they wait for that thread, so it opens without this line being heard first, as in Neovim. */
+const isOpened = m => /^(Agent started|Chat opened)\.$/.test(parsed(m).body.trim());
+/** Hands a `[switch: TASK]` line to the core: it waits for its message to be heard, or fires now when nothing will read it here
+ * (🧑 2026-12-25 "The new chat function redirection to the chat thread works on Neovim plugin, but not the web app"). */
+function offerDirective(m, {willRead, idle, read = !!m.flags?.includes('read')}) {
+  const to = parsed(m).switchTo;
+  if (!to || m.subject !== current) return;
+  const own = isOpened(m), wait = willRead && !own;
+  // never in the middle of a spoken reply: its words are for the thread shown
+  if (!wait && (vctl.sessionOpen() || dictation.active())) { setTimeout(() => offerDirective(m, {willRead, read, idle: player.position().status === 'idle'}), 500); return; }
+  log('app', `[switch: ${to}] in ${m.id}: ${wait ? 'waits until it was heard' : idle ? 'now' : 'after the reading'}`);
+  runSwitch(directives.arrived(m.id, to, {items: wait, read: read && !own, idle}));
+}
+/** The page was away (asleep, reconnecting) when the new chat's answer came: the newest message of the thread, unread and recent, is followed all the same. */
+function offerMissed(topic) {
+  const m = model.messages(topic).at(-1);
+  if (m && model.isAgent(m) && isOpened(m) && !m.flags?.includes('read') && Date.now() / 1000 - m.timestamp < 600) offerDirective(m, {willRead: false, idle: player.position().status === 'idle'});
 }
 
 // ---- edited and deleted messages (amh replaces a message by deleting it and posting a new one) ----
@@ -726,6 +744,8 @@ function switchTopic(topic, confirmed = false) {
   lat.finish('switchfeed', model.messages(topic).length ? 'from-cache' : 'EMPTY-cache');
   vctl.announceSwitch(topic, confirmed);   // before any playback starts: the click or "Now on X" is sequenced ahead of the messages, never over them
   if (model.messages(topic).length) maybeAutoplay();
+  // 🧑 2026-12-25 "Latency for switching agents is too high": the speech of the first unread message was asked for only when "Now on X" had ended (1.6 s of silence then); it is made while that plays
+  if (autoplay) { const m = model.unreadAgentMessages(topic)[0]; if (m) player.prepare(itemsOf(m)[0]); }
   loadTopicUntilLoaded(topic);
   renderUnread();
 }
@@ -742,7 +762,7 @@ async function loadTopicUntilLoaded(topic) {
       hasEarlier = !r.data.found_oldest && r.data.messages.length >= 40;
       const shown = els.size; loading = null; renderUnread();
       if (!shown || model.messages(topic).length > shown) renderFeed();   // a cached topic is only redrawn when the fetch found something new
-      maybeAutoplay();
+      maybeAutoplay(); offerMissed(topic);
       return;
     }
     log('app', `loading ${topic} failed (${r.error}); retry ${attempt + 1}`);
@@ -751,14 +771,20 @@ async function loadTopicUntilLoaded(topic) {
 }
 
 /** Carries out a directive the core fired (`directive.rs`): read its message first (never unread when the switch happens), keep the acted ids, switch. */
-function runSwitch({switch: sw, persist}) {
+async function runSwitch({switch: sw, persist}) {
   if (persist) store.set('voice2-acted', persist);
   if (!sw) return;
   const {to, id} = sw;
   reads.mark(READ.heard, [id]);
-  const target = model.hasTopic(to) ? to : null;
-  if (!target) return toast(t('toast.notFound', {name: to}));
   const from = current;
+  for (let i = 0; !model.hasTopic(to) && i < 4; i++) {   // a thread made a moment ago: its first message may still be on the way
+    if (i) await new Promise(res => setTimeout(res, 1000));
+    await loadTopics();
+  }
+  if (current !== from) return;   // the human went elsewhere meanwhile
+  const target = model.hasTopic(to) ? to : null;
+  log('app', `[switch: ${to}] ${target ? 'opens' : 'not found'}`);
+  if (!target) return toast(t('toast.notFound', {name: to}));
   switchTopic(target);
   toast(t('toast.switched', {name: target}), t('toast.back'), () => switchTopic(from));
 }
@@ -1111,8 +1137,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => location.reload();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=c427c7e009'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=c427c7e009'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=536747464c'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=536747464c'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1393,6 +1419,8 @@ async function swapWhenIdle() {
   failedBuild = latestBuild; log('app', `swap not done, still on ${BUILD}: ${r.error}`);
   showBanner(t('banner.update'), 'tap', () => location.reload());   // the new version cannot start in place: only then a reload (a tap is a gesture, so the microphone can be asked again)
 }
+// an installed app opens without a connection from what the service worker keeps (`sw.js`); an old version opened under v/ keeps nothing. A new version's worker is fetched here too, after the live update
+if ('serviceWorker' in navigator && BUILD.includes('-') && !/\/v\/[0-9a-f]{10}\//.test(location.pathname)) setTimeout(() => navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(r => log('app', `service worker ${r?.active ? 'on' : 'installing'}`), error => log('app', `service worker: ${error.message}`)), 3000);
 setTimeout(checkForUpdate, 8000); setInterval(checkForUpdate, 15000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 

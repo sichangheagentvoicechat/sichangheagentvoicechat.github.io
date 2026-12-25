@@ -3,7 +3,7 @@
  * Raw PCM through an AudioWorklet avoids MediaRecorder, whose chunks are not independently decodable and which is flaky on iOS.
  * Clips without speech are dropped.
  */
-import {t} from './i18n.mjs?v=f15c950543';
+import {t} from './i18n.mjs?v=c427c7e009';
 const TARGET_HZ = 16000;
 const MAX_CLIP_S = 10;
 const PAUSE_MS = 700;
@@ -20,6 +20,12 @@ export function pieceSchedule(msPerAudioS = 100, tight = false) {
 }
 /** Whether the open piece ends now. Web log 2026-12-22 17:28, 23:21: with a slow recognizer (`maxS` 6) pieces were cut at 6016 ms mid-sentence, and the recognizer ends each piece
  * with a full stop ("closed when the post?" "Starts"). Only a pause ends a piece; speech without one is cut at the cap. */
+/** Clips made by `resampleToWav` (a 46-byte header, then one byte per sample) as one recording. */
+export async function joinWavs(blobs) {
+  const bufs = await Promise.all(blobs.map(b => b.arrayBuffer())), size = bufs.reduce((n, b) => n + b.byteLength - 46, 0);
+  const head = new DataView(bufs[0].slice(0, 46)); head.setUint32(4, 38 + size, true); head.setUint32(42, size, true);
+  return new Blob([head, ...bufs.map(b => b.slice(46))], {type: 'audio/wav'});
+}
 export const pieceEnds = (sched, clipMs, silentMs) => clipMs >= PIECE_MAX_CAP_S * 1000 || (clipMs >= sched.softS * 1000 && silentMs >= PIECE_PAUSE_MS);
 const MIN_SPEECH_MS = 250;
 const PREROLL_MS = 300;
@@ -31,7 +37,7 @@ const BARGE_MS = 180;
 const EARLY_ONSET_MS = 60;   // speech this long restarts the keyword spotters (cheap; no clip)
 const LISTEN_PREROLL_MS = 1200;
 const REPLY_PREROLL_MS = 2500;   // 🧑 2026-11-30 'switch back' heard as 'back': "potato, switch back" said straight through the chime; its first word was over 1.2 s before the clip began
-export const EARCON_NOTE_S = 0.14;
+export const EARCON_NOTE_S = 0.1;   // 🧑 2026-12-23 "notification sounds should be as fast as possible to not mask. Things I would say." (0.14 before; the same in nvim_zulip)
 const BACKOFF_BARGE_MS = 300;
 const REPLY_BARGE_MS = 100;        // while a spoken reply is open, a short word like "over" must still become a clip
 const REPLY_MIN_SPEECH_MS = 100;

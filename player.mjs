@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=c427c7e009';
-import {pace as createPace} from './vcore.mjs?v=c427c7e009';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=c427c7e009';
+import {speechLang} from './i18n.mjs?v=536747464c';
+import {pace as createPace} from './vcore.mjs?v=536747464c';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=536747464c';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -496,6 +496,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       for (const l of lists) { const first = l[0]; if (first && !warmedKeys.has(`${first.msgId}:${first.idx}`)) { warmedKeys.add(`${first.msgId}:${first.idx}`); warmQueue.push(l.slice(0, WARM_CHUNKS)); } }
       pumpWarm();
     },
+    /** Asks for the audio of `it`, which will be waited for in a moment; `play` finds it, or joins the request. */
+    prepare(it) { if (it && navigator.onLine !== false && !['service', 'local', 'join'].includes(sourceOf(it).source)) { log('audio', `chunk ${it.msgId}:${it.idx} asked for before its turn`); sendBatch([it]); } },
     /** Replaces the queue and plays `startIndex`. */
     play(newItems, startIndex = 0) { items = newItems; clips.clear(); pausedMs = null; feed(PLAY, items.length, startIndex); },
     /** Adds items; if the queue had drained, plays the first new one. */
