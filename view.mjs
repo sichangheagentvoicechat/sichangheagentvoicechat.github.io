@@ -1,7 +1,7 @@
 /** DOM builders for messages and agent rows. No state. */
-import {t} from './i18n.mjs?v=59b31c30b4';
-import {inlineHtml, extractAttachments, ATT_MARK} from './text.mjs?v=59b31c30b4';
-import {parsed} from './model.mjs?v=59b31c30b4';
+import {t} from './i18n.mjs?v=c80445f33d';
+import {inlineHtml, extractAttachments, ATT_MARK} from './text.mjs?v=c80445f33d';
+import {parsed} from './model.mjs?v=c80445f33d';
 
 const el = (tag, className, html) => { const e = document.createElement(tag); if (className) e.className = className; if (html !== undefined) e.innerHTML = html; return e; };
 const textEl = (tag, className, text) => { const e = el(tag, className); e.textContent = text; return e; };
@@ -144,7 +144,7 @@ export function ago(timestampS) {
   return s < 90 ? t('ago.now') : s < 3600 ? t('ago.m', {n: Math.round(s / 60)}) : s < 86400 ? t('ago.h', {n: Math.round(s / 3600)}) : t('ago.d', {n: Math.round(s / 86400)});
 }
 
-/** The last row of the thread list: shows or hides the `n` old threads. */
+/** The last row of the thread list: shows or hides the `n` retired threads. */
 export function oldRow(n, shown, onPick) {
   const li = el('li');
   li.id = 'old-threads';
