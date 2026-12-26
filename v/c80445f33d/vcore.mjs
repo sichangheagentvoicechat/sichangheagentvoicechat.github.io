@@ -5,11 +5,11 @@
 const RS = '\x1e', US = '\x1f', GS = '\x1d';
 const enc = new TextEncoder(), dec = new TextDecoder();
 
-export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29, here: 30};
+export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29, here: 30, joined: 31};
 export const CONN = {live: 0, retrying: 1, offline: 2};
 export const KW = {ATTENTION: 0, POTATO: 1, TORNADO: 2, TOMATO: 3};
 export const TIMERS = ['empty', 'end', 'command', 'choice', 'verify', 'pulse', 'play_ack', 'replace', 'loading'];   // by id (`timer_of` in ffi.rs); the shell runs any id it is given
-export const STATE = {session: 1, command: 2, suspended: 4, choice: 8, held: 16, sound: 32, replacing: 64};
+export const STATE = {session: 1, command: 2, suspended: 4, choice: 8, held: 16, sound: 32, replacing: 64, tail: 128};
 
 /** A prompt as `{key, args}` from its wire form `key GS arg GS arg ...`. */
 const prompt = field => { const [key, ...args] = field.split(GS); return key === 'many' ? {key, args: args.join(GS).split('\x1c').map(prompt)} : {key, args}; };
