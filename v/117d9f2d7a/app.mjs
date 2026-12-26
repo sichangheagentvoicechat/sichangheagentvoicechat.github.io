@@ -1,27 +1,27 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=381db83664';
-import {createLatency} from './latency.mjs?v=381db83664';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=381db83664';
-import {useCore} from './text.mjs?v=381db83664';
-import {createVoice} from './voice.mjs?v=381db83664';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=381db83664';
-import {createPlayer} from './player.mjs?v=381db83664';
-import {createTurn} from './turn.mjs?v=381db83664';
-import {createModel, parsed, itemsOf} from './model.mjs?v=381db83664';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, ago} from './view.mjs?v=381db83664';
-import {store} from './store.mjs?v=381db83664';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=381db83664';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=381db83664';
-import {createReads} from './reads.mjs?v=381db83664';
-import {createVoiceControl} from './voicecontrol.mjs?v=381db83664';
-import {createDictation} from './dictation.mjs?v=381db83664';
-import {rankTopics} from './grammar.mjs?v=381db83664';
-import {createRecent, netKind} from './recent.mjs?v=381db83664';
-import {shouldReport, reportText} from './playwait.mjs?v=381db83664';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=381db83664';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=381db83664';
+import {createLog} from './log.mjs?v=117d9f2d7a';
+import {createLatency} from './latency.mjs?v=117d9f2d7a';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=117d9f2d7a';
+import {useCore} from './text.mjs?v=117d9f2d7a';
+import {createVoice} from './voice.mjs?v=117d9f2d7a';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=117d9f2d7a';
+import {createPlayer} from './player.mjs?v=117d9f2d7a';
+import {createTurn} from './turn.mjs?v=117d9f2d7a';
+import {createModel, parsed, itemsOf} from './model.mjs?v=117d9f2d7a';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=117d9f2d7a';
+import {store} from './store.mjs?v=117d9f2d7a';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=117d9f2d7a';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=117d9f2d7a';
+import {createReads} from './reads.mjs?v=117d9f2d7a';
+import {createVoiceControl} from './voicecontrol.mjs?v=117d9f2d7a';
+import {createDictation} from './dictation.mjs?v=117d9f2d7a';
+import {rankTopics} from './grammar.mjs?v=117d9f2d7a';
+import {createRecent, netKind} from './recent.mjs?v=117d9f2d7a';
+import {shouldReport, reportText} from './playwait.mjs?v=117d9f2d7a';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=117d9f2d7a';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=117d9f2d7a';
 
-const BUILD = 'v2.0-381db83664';
+const BUILD = 'v2.0-117d9f2d7a';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -39,18 +39,19 @@ addEventListener('error', e => log('err', `${e.message} @${e.filename?.split('/'
 addEventListener('unhandledrejection', e => log('err', `unhandled: ${e.reason?.message ?? e.reason} @ ${String(e.reason?.stack ?? '').split('\n').slice(0, 3).join(' | ')}`));   // the stack says where, for the next report
 
 // ---- boot ----
-let cfg = store.get(ACCOUNT_KEY, null) ?? await login(store, log);
+let cfg = store.get(ACCOUNT_KEY, null);
+if (!cfg) { $('opening')?.remove(); cfg = await login(store, log); }
 if (new URL(cfg.site).protocol !== 'https:') throw Error('Zulip must use HTTPS');
 const zulip = createZulip(cfg, log);
 const core = await loadCore();
 useCore(core);   // message chunking and speech text are the core's
 const snd = createSender(core);   // the Rust core (WASM): connection, outbox and playback decisions
-$('app').hidden = false;
+$('app').hidden = false; $('opening')?.remove();
 cfg = await completeAccount(cfg, zulip, store);
 
 const model = createModel(cfg);
 let lastDelayToastMs = 0;
-const voice = createVoice({zulip, cfg, log, onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
+const voice = createVoice({zulip, cfg, log, onPosted: () => events.posted(), onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
 let current = store.get('voice2-topic', null);
 let autoplay = store.get('voice2-autoplay', true);
 // 🧑 "When the screen is wide enough ... agent selection panel to the left side ... able to be hidden": wide screens dock the picker as a sidebar (non-modal dialog); the choice is per device
@@ -111,9 +112,11 @@ if (cache) {   // an older build cached channel-topic messages twice (also witho
   }
   for (const list of Object.values(cache.msgs ?? {})) for (const m of list) if (m.t0 !== undefined) keyInfo.set(m.subject, {streamId: m.stream_id, topic: m.t0}); model.restore(cache); current ??= cache.current; }
 
+{ const r = store.get('voice2-routing', null); if (r) useRouting(r); }   // the order and the retired threads as last told: the list is right from the first draw
+
 const turn = kept.turn ??= createTurn({log});   // one tab speaks or listens at a time
 const player = createPlayer({core, kept,
-  log, voice, mayPlay: () => policy.mayPlay({saying: player.saying(), sessionOpen: vctl.sessionOpen(), dictating: dictation.active(), tapForce: tap.force(), midMessage, speaking: vctl.userSpeaking()}),   // the core decides (`app.rs`): 🧑 "Speech, simultaneously, before starting playing the next message" ... "they overlap": no message audio while a prompt is made or spoken; 🧑 "it randomly stops in the middle of agent playback": background speech holds only the start of a new message; a play tap overrides it
+  log, voice, mayPlay: () => policy.mayPlay({saying: player.saying(), sessionOpen: vctl.holdsReading(), dictating: dictation.active(), tapForce: tap.force(), midMessage, speaking: vctl.userSpeaking()}),   // the core decides (`app.rs`): 🧑 "Speech, simultaneously, before starting playing the next message" ... "they overlap": no message audio while a prompt is made or spoken; 🧑 "it randomly stops in the middle of agent playback": background speech holds only the start of a new message; a play tap overrides it
   onItemStart(item) { tap.step(TAP.started); midMessage = !item.last; log('audio', `start ${item.key}`); lat.finish('play:' + item.msgId, 'ready+playing'); navEv(`S ${item.msgId} ${item.idx}`); if (skipTarget) return; reads.started(item.msgId); /* the core reads the earlier unread (was `markRead`, undefined since 667d15e) */ nowMsgId = item.msgId; nowIdx = item.idx; highlight(); if (follow) scrollToNow(); updateJump(); setMediaSession(item); },
   onItemEnd(item) {
     if (!item) return;   // 🧑 2026-12-02 "TypeError: undefined is not an object (evaluating 'item.last')": the queue was replaced before the end of the old one was reported
@@ -141,7 +144,7 @@ function renderFeed() {
   hasEarlier = hasEarlier && !!current;
   if (hasEarlier) { const b = document.createElement('button'); b.className = 'notice'; b.id = 'earlier'; b.textContent = t('feed.earlier'); b.onclick = loadEarlier; feed.append(b); }
   const messages = model.messages(current);
-  if (!messages.length) { const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty'; d.textContent = !current ? t('feed.choose') : loading === current ? t('feed.loading') : t('feed.none'); feed.append(d); }
+  if (!messages.length) { const d = document.createElement('div'); d.className = 'empty'; d.id = 'empty'; d.textContent = loading === current || !events.info().queueId ? t('feed.loading') : !current ? t('feed.choose') : t('feed.none'); feed.append(d); }
   for (const m of messages) appendMessage(m);
   for (const l of locals.get(current) ?? []) feed.append(localEl(l));
   drawClosing();
@@ -255,8 +258,9 @@ function renderUnread() {
 const topicQuery = key => [{operator: 'stream', operand: streamOf(key)}, {operator: 'topic', operand: topicOf(key)}];
 
 /** Loads recent messages of `topic`; returns `{fresh, arrived}`: the messages newly seen, and the ones the core counts as arrived (`reads::reload`). */
-async function loadTopic(topic) {
-  const r = await zulip.call('GET', 'messages', {narrow: topicQuery(topic), anchor: 'newest', num_before: 40, num_after: 0, apply_markdown: false});
+const askTopic = topic => zulip.call('GET', 'messages', {narrow: topicQuery(topic), anchor: 'newest', num_before: 40, num_after: 0, apply_markdown: false});
+async function loadTopic(topic, asked = askTopic(topic)) {
+  const r = await asked;
   if (!r.ok) return {fresh: [], arrived: []};
   const had = model.messages(topic).filter(m => !m.local).map(m => m.id), got = r.data.messages.map(m => m.id);
   const fresh = r.data.messages.map(ing).filter(addFetched);
@@ -282,14 +286,13 @@ async function loadEarlier() {
 }
 
 /** Latest messages of the whole channel, so the agent list can show a snippet per agent. */
-async function loadRecent() {
-  const r = await zulip.call('GET', 'messages', {narrow: [{operator: 'stream', operand: cfg.streamId}], anchor: 'newest', num_before: 800, num_after: 0, apply_markdown: false});   // one call buckets every topic, so a switch never waits for the network
-  if (r.ok) for (const m of r.data.messages) addFetched(ing(m));
-  for (const id of includedChannels()) {   // one call per extra channel buckets all its topics
-    if (!channelNames.has(id)) continue;
-    const x = await zulip.call('GET', 'messages', {narrow: [{operator: 'stream', operand: id}], anchor: 'newest', num_before: 300, num_after: 0, apply_markdown: false});
-    if (x.ok) for (const m of x.data.messages) addFetched(ing(m));
-  }
+const askChannel = (id, num_before) => zulip.call('GET', 'messages', {narrow: [{operator: 'stream', operand: id}], anchor: 'newest', num_before, num_after: 0, apply_markdown: false});
+const askRecent = () => askChannel(cfg.streamId, 800);   // one call buckets every topic, so a switch never waits for the network
+async function loadRecent(asked = askRecent(), after = null) {
+  const others = includedChannels().filter(id => channelNames.has(id)).map(id => askChannel(id, 300));   // one call per extra channel buckets all its topics
+  const all = await Promise.all([asked, ...others]);
+  await after;   // the shown thread's own answer first: what arrived in it is told from what was here before
+  for (const r of all) if (r.ok) for (const m of r.data.messages) addFetched(ing(m));
   model.markRead(reads.pending());
 }
 
@@ -302,25 +305,25 @@ async function loadChannels() {
   for (const sub of r.data.subscriptions) { channelNames.set(sub.stream_id, sub.name); if (sub.is_muted) mutedChannels.add(sub.stream_id); }
   store.set('voice2-subs', Object.fromEntries(channelNames)); store.set('voice2-muted-subs', [...mutedChannels]);
 }
-async function loadTopics(unreadByTopic) {
-  const r = await zulip.call('GET', `users/me/${cfg.streamId}/topics`);
+const askTopics = id => zulip.call('GET', `users/me/${id}/topics`);
+async function loadTopics(unreadByTopic, asked = askTopics(cfg.streamId)) {
+  const ids = includedChannels().filter(id => channelNames.has(id));
+  const [r, ...others] = await Promise.all([asked, ...ids.map(askTopics)]);
   const list = r.ok ? [...r.data.topics] : [];
-  for (const id of includedChannels()) {
-    if (!channelNames.has(id)) continue;
-    const x = await zulip.call('GET', `users/me/${id}/topics`);
-    if (x.ok) for (const t of x.data.topics) list.push({name: keyFor(id, t.name), max_id: t.max_id});
-  }
-  if (r.ok) model.setTopics(list, unreadByTopic ?? new Map(model.topics().map(t => [t.name, t.unread])));
+  for (const [i, x] of others.entries()) if (x.ok) for (const t of x.data.topics) list.push({name: keyFor(ids[i], t.name), max_id: t.max_id});
+  if (r.ok) model.setTopics(list, unreadByTopic ?? new Map(model.topics(true).map(t => [t.name, t.unread])));
 }
-
 async function onInit(state, isResync) {
   if (cfg.relayStreamId) { voice.backfill(); voice.catchUp(); }   // results posted while the queue was being re-registered
   const unread = new Map(), idsByTopic = new Map();
+  // 🧑 2026-12-25 "It takes forever to connect": about 20 requests went one after another (4-10 s on the phone). What needs no other answer is asked at once; the answers are still taken in the order below.
+  const shown = current, asked = {topic: shown && askTopic(shown), topics: askTopics(cfg.streamId), recent: askRecent()}, ownAsked = (state.unread_msgs?.streams ?? []).length
+    ? zulip.call('GET', 'messages', {anchor: 'newest', num_before: 1000, num_after: 0, narrow: [{operator: 'sender', operand: cfg.humanId}, {operator: 'is', operand: 'unread'}], apply_markdown: false}) : null;
   await loadChannels();
   // the human's own messages are never unread: Zulip lists them as unread when posted through the API without read_by_sender; ids carry no sender, so ask for them when a topic's sender_ids includes the human
   let own = new Set();
-  if ((state.unread_msgs?.streams ?? []).length) {   // was: only when a topic's sender_ids named the human; Zulip omits sender_ids, so own unread messages counted as unread and sorted their threads up (🧑 2026-11-29)
-    const r = await zulip.call('GET', 'messages', {anchor: 'newest', num_before: 1000, num_after: 0, narrow: [{operator: 'sender', operand: cfg.humanId}, {operator: 'is', operand: 'unread'}], apply_markdown: false});
+  if (ownAsked) {   // was: only when a topic's sender_ids named the human; Zulip omits sender_ids, so own unread messages counted as unread and sorted their threads up (🧑 2026-11-29)
+    const r = await ownAsked;
     if (r.ok) { own = new Set(r.data.messages.map(m => m.id)); if (own.size) { log('read', `${own.size} of the human's own messages were unread: marking read`); zulip.call('POST', 'messages/flags', {messages: [...own], op: 'add', flag: 'read'}); } }
   }
   for (const s of state.unread_msgs?.streams ?? []) if (s.stream_id === cfg.streamId || isOurChannel(s.stream_id)) { const ids = s.unread_message_ids.filter(id => !own.has(id)); unread.set(keyFor(s.stream_id, s.topic), ids.length); idsByTopic.set(keyFor(s.stream_id, s.topic), ids); }
@@ -329,14 +332,16 @@ async function onInit(state, isResync) {
     if (changed.length) log('read', `${changed.length} cached messages were already read on the server`); }
   model.setUnreadIds(idsByTopic);
   reads.flush();   // our own unconfirmed reads go out first
-  const topicsLoaded = loadTopics(unread);
+  const topicsLoaded = loadTopics(unread, asked.topics),
+    topicDone = {}, recentLoaded = loadRecent(asked.recent, new Promise(done => { topicDone.resolve = done; }));
   if (!current) { await topicsLoaded; current = model.topics()[0]?.name ?? null; }
   if (current) {
-    const [{arrived}] = await Promise.all([loadTopic(current), topicsLoaded]);
+    const [{arrived}] = await Promise.all([current === shown ? loadTopic(shown, asked.topic) : loadTopic(current), topicsLoaded]);
     for (const m of arrived) if (isResync && model.isAgent(m) && !m.flags?.includes('read')) onNewAgentMessage(m);   // read already: read elsewhere, or the replacement of a read message whose deletion was missed
     if (!isResync) renderFeedKeepingScroll();
   }
-  await loadRecent();
+  topicDone.resolve();
+  await recentLoaded;
   if (current) catchUpReadMark(unread.get(current) ?? 0);
   renderUnread();
   maybeAutoplay();
@@ -414,17 +419,35 @@ function onNewAgentMessage(m) {
   if (reads.arrived(m)) { log('app', `replacement ${m.id} of a read message with the same text: marked read`); return; }
   lat.begin('play:' + m.id, 'playback', performance.now() - Math.max(0, Date.now() - m.timestamp * 1000));   // starts at the server's timestamp
   lat.stage('play:' + m.id, 'to-client');
-  const items = itemsOf(m), idle = player.position().status === 'idle';
-  const d = directives.arrived(m.id, parsed(m).switchTo, {items: items.length > 0, read: !!m.flags?.includes('read'), idle});
+  const items = itemsOf(m), idle = player.position().status === 'idle', read = !!m.flags?.includes('read');
   // the core decides (`app.rs` `arrival`, DESIGN step 5): a reading here goes on through it, else autoplay starts one; this page carries it out
-  const act = policy.arrival({hasItems: items.length > 0, speaking: vctl.userSpeaking(), blocked: vctl.sessionOpen() || dictation.active(), autoplay, hereRunning: !idle, unlocked: player.isUnlocked()});
+  const act = policy.arrival({hasItems: items.length > 0, speaking: vctl.userSpeaking(), blocked: vctl.holdsReading() || dictation.active(), autoplay, hereRunning: !idle, unlocked: player.isUnlocked()});
   if (act === 'heard') reads.mark(READ.heard, [m.id]);   // nothing to hear
   else if (act === 'banner') showBanner(t('toast.tapListen'), 'tap', () => { player.unlock(); maybeAutoplay(); });
   else if (act === 'append') { if (!player.queuedMsgIds().includes(m.id)) player.append(items);   // the core may have started this message's reading in `messageArrived` above (nvim: `queued`)
     nav.msgs(current, planMsgs()); }   // the core moves the position through the appended message too
   else if (act === 'start') maybeAutoplay();
   // 'later': stays unread; the end of the speech, session or dictation autoplays it
-  runSwitch(d);
+  offerDirective(m, {willRead: act === 'start' || act === 'append' || (act === 'later' && autoplay), idle, read});
+}
+
+/** The answer to the human's own "new chat" or "new agent": they wait for that thread, so it opens without this line being heard first, as in Neovim. */
+const isOpened = m => /^(Agent started|Chat opened)\.$/.test(parsed(m).body.trim());
+/** Hands a `[switch: TASK]` line to the core: it waits for its message to be heard, or fires now when nothing will read it here
+ * (🧑 2026-12-25 "The new chat function redirection to the chat thread works on Neovim plugin, but not the web app"). */
+function offerDirective(m, {willRead, idle, read = !!m.flags?.includes('read')}) {
+  const to = parsed(m).switchTo;
+  if (!to || m.subject !== current) return;
+  const own = isOpened(m), wait = willRead && !own;
+  // never in the middle of a spoken reply: its words are for the thread shown
+  if (!wait && (vctl.sessionOpen() || dictation.active())) { setTimeout(() => offerDirective(m, {willRead, read, idle: player.position().status === 'idle'}), 500); return; }
+  log('app', `[switch: ${to}] in ${m.id}: ${wait ? 'waits until it was heard' : idle ? 'now' : 'after the reading'}`);
+  runSwitch(directives.arrived(m.id, to, {items: wait, read: read && !own, idle}));
+}
+/** The page was away (asleep, reconnecting) when the new chat's answer came: the newest message of the thread, unread and recent, is followed all the same. */
+function offerMissed(topic) {
+  const m = model.messages(topic).at(-1);
+  if (m && model.isAgent(m) && isOpened(m) && !m.flags?.includes('read') && Date.now() / 1000 - m.timestamp < 600) offerDirective(m, {willRead: false, idle: player.position().status === 'idle'});
 }
 
 // ---- edited and deleted messages (amh replaces a message by deleting it and posting a new one) ----
@@ -500,7 +523,7 @@ let midMessage = false;   // a message is being read and has chunks left
 function holdPlayback(on) { tap.step(TAP.hold, {on}); log('app', on ? 'playback held by pause' : 'playback hold released'); }
 function gateCtx() {
   const status = player.position().status;
-  return {userHold: tap.hold(), sessionOpen: vctl.sessionOpen(), speaking: vctl.userSpeaking(), dictating: dictation.active(), autoplay, hasThread: !!current, idle: status === 'idle', paused: status === 'paused', pausedAcrossSwap: pausedAcrossSwap(), replacing: vctl.replacing(), micQuietMs: vctl.micQuietMs(), soundLeftMs: vctl.soundLeftMs?.() ?? 0};
+  return {userHold: tap.hold(), sessionOpen: vctl.holdsReading(), speaking: vctl.userSpeaking(), dictating: dictation.active(), autoplay, hasThread: !!current, idle: status === 'idle', paused: status === 'paused', pausedAcrossSwap: pausedAcrossSwap(), replacing: vctl.replacing(), micQuietMs: vctl.micQuietMs(), soundLeftMs: vctl.soundLeftMs?.() ?? 0};
 }
 /** `asked`: the human said "play" (or the core goes on with what they asked for), so it reads with autoplay off too. */
 function resumeAfterPause(asked = false) {
@@ -591,7 +614,7 @@ function interrupted(reason) { log('audio', `interrupted: ${reason}`); vctl.cue(
  */
 function reportLoading(status) { const on = status === 'loading' || status === 'error'; if (on !== loadingSent) { loadingSent = on; vctl.loading(on); } }
 setInterval(() => {
-  if (vctl.sessionOpen()) tap.step(TAP.inputOpen);   // the override lasts until the next input session
+  if (vctl.holdsReading()) tap.step(TAP.inputOpen);   // the override lasts until the next input session
   // 🧑 "it randomly stopped again": a new message held at its start because of background speech stayed paused for a minute; it starts once that speech is over
   if (policy.holdOver(gateCtx())) { log('audio', 'hold for speech over: continuing'); player.resume(); }   // not silenced by background speech: only an open input session or dictation mutes it
   // iOS can pause the core's waiting sound on its own (audio session change): platform work, the pad is restarted while the core wants it
@@ -599,7 +622,7 @@ setInterval(() => {
 }, 1000);
 
 /** What the shell sees for a tap (the core's `tap.rs` decides). */
-const seen = () => ({status: player.position().status, inputOpen: vctl.sessionOpen() || dictation.active(), online: zulip.isOnline(), browserOnline: navigator.onLine, pausedAcrossSwap: pausedAcrossSwap()});
+const seen = () => ({status: player.position().status, inputOpen: vctl.holdsReading() || dictation.active(), online: zulip.isOnline(), browserOnline: navigator.onLine, pausedAcrossSwap: pausedAcrossSwap()});
 /** Carries out the tap machine's answer (`tap.rs`); `tapped`: the message and chunk of a feed tap. */
 function doTap(act, tapped = {}) {
   if (act !== 'nothing') log('app', `tap${tapped.message ? ` on ${tapped.message.id}` : ''}: ${act}`);   // what started a reading must be in the log
@@ -673,7 +696,7 @@ function switchNextUnread(named) {
   // 🧑 "It should switch to the top of the list ... not the one after the agent on the list ... the next highest priority thing": the first thread of the
   // list as shown (urgent unread, other unread, then by priority) that is not the current one
   // the core decides (`SwitchNext(name)`: the top of the list it was given, which is this list); the same rule is the fallback and the button's
-  const next = (typeof named === 'string' && named && model.topics().find(t => t.name === named && t.name !== current)) || rank('').map(x => x.t).find(t => t.name !== current);
+  const next = (typeof named === 'string' && named && model.topics(true).find(t => t.name === named && t.name !== current)) || rank('').map(x => x.t).find(t => t.name !== current);
   if (!next) { toast(t('toast.noOther')); return false; }
   if (!(next.unread > 0)) toast(t('toast.noUnreadElsewhere'));
   switchTopic(next.name);
@@ -726,6 +749,8 @@ function switchTopic(topic, confirmed = false) {
   lat.finish('switchfeed', model.messages(topic).length ? 'from-cache' : 'EMPTY-cache');
   vctl.announceSwitch(topic, confirmed);   // before any playback starts: the click or "Now on X" is sequenced ahead of the messages, never over them
   if (model.messages(topic).length) maybeAutoplay();
+  // 🧑 2026-12-25 "Latency for switching agents is too high": the speech of the first unread message was asked for only when "Now on X" had ended (1.6 s of silence then); it is made while that plays
+  if (autoplay) { const m = model.unreadAgentMessages(topic)[0]; if (m) player.prepare(itemsOf(m)[0]); }
   loadTopicUntilLoaded(topic);
   renderUnread();
 }
@@ -742,7 +767,7 @@ async function loadTopicUntilLoaded(topic) {
       hasEarlier = !r.data.found_oldest && r.data.messages.length >= 40;
       const shown = els.size; loading = null; renderUnread();
       if (!shown || model.messages(topic).length > shown) renderFeed();   // a cached topic is only redrawn when the fetch found something new
-      maybeAutoplay();
+      maybeAutoplay(); offerMissed(topic);
       return;
     }
     log('app', `loading ${topic} failed (${r.error}); retry ${attempt + 1}`);
@@ -751,29 +776,39 @@ async function loadTopicUntilLoaded(topic) {
 }
 
 /** Carries out a directive the core fired (`directive.rs`): read its message first (never unread when the switch happens), keep the acted ids, switch. */
-function runSwitch({switch: sw, persist}) {
+async function runSwitch({switch: sw, persist}) {
   if (persist) store.set('voice2-acted', persist);
   if (!sw) return;
   const {to, id} = sw;
   reads.mark(READ.heard, [id]);
-  const target = model.hasTopic(to) ? to : null;
-  if (!target) return toast(t('toast.notFound', {name: to}));
   const from = current;
+  for (let i = 0; !model.hasTopic(to) && i < 4; i++) {   // a thread made a moment ago: its first message may still be on the way
+    if (i) await new Promise(res => setTimeout(res, 1000));
+    await loadTopics();
+  }
+  if (current !== from) return;   // the human went elsewhere meanwhile
+  const target = model.hasTopic(to) ? to : null;
+  log('app', `[switch: ${to}] ${target ? 'opens' : 'not found'}`);
+  if (!target) return toast(t('toast.notFound', {name: to}));
   switchTopic(target);
   toast(t('toast.switched', {name: target}), t('toast.back'), () => switchTopic(from));
 }
 
-const rank = query => rankTopics(model.topics(), query);
+const rank = (query, all = false) => rankTopics(model.topics(all), query);
+/** Whether the list shows the old threads too (🧑 2026-12-25 "two separate lists"); a search always looks through both. */
+let showOld = false;
 
 function openPicker() {
   const query = $('search').value;
   const list = $('topics');
   list.replaceChildren();
-  for (const {t: topic} of rank(query).slice(0, 80)) {
+  const recent = rank(query), every = rank(query, true), names = new Set(recent.map(x => x.t.name)), old = every.filter(x => !names.has(x.t.name));
+  for (const {t: topic} of [...recent.slice(0, 80), ...(query.trim() || showOld ? old : [])]) {
     const last = model.lastMessage(topic.name);
     const snip = last ? `${ago(last.timestamp)} · ${(model.isAgent(last) ? parsed(last).body || parsed(last).title : t('you.prefix') + last.content).replace(/\s+/g, ' ').slice(0, 90)}` : '';
     list.append(topicRow(topic, snip, topic.name === current, () => switchTopic(topic.name)));
   }
+  if (old.length && !query.trim()) list.append(oldRow(old.length, showOld, () => { showOld = !showOld; openPicker(); }));
   if (!$('picker').open) { if (docked()) $('picker').show(); else { $('picker').showModal(); fitPicker(); $('search').focus(); } }
 }
 /** Picks close the modal picker; the docked sidebar stays (its rows refresh). */
@@ -1068,7 +1103,7 @@ $('agent').onclick = $('find').onclick = () => {
 };
 $('search').oninput = openPicker;
 applyDock();
-$('search').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const first = rank($('search').value)[0]; if (first) switchTopic(first.t.name); } };
+$('search').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const q = $('search').value, first = rank(q)[0] ?? rank(q, true)[0]; if (first) switchTopic(first.t.name); } };
 $('play').onclick = togglePlay;
 /** Tap steps one chunk; holding for 0.5 s steps a whole message. */
 for (const [id, direction] of [['prev', -1], ['next', 1]]) {
@@ -1109,10 +1144,10 @@ onLangChange(() => {
 });
 $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
-$('reload').onclick = () => location.reload();
+$('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=381db83664'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=381db83664'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=117d9f2d7a'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=117d9f2d7a'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1125,6 +1160,13 @@ for (const dialog of document.querySelectorAll('dialog')) {
 let lastState = 'connecting', lastAutoLogMs = 0, wasLimited = false, wasDown = false, connSent = null;
 /** Every problem has its own sound (600-1600 Hz, played on the app's audio element): empty = nothing was sent, error = gave up, limited = Zulip rate limit. */
 function cue(kind) { vctl.cue(kind); }   // the core drops it while the human is in an input session (shown on screen instead)
+/** How the opening went, for the log: when the page, its files and the core were there, and when the first thread was drawn; ms since the page was asked for. */
+function logOpening() {
+  try {
+    const n = performance.getEntriesByType('navigation')[0], files = performance.getEntriesByType('resource').filter(r => new URL(r.name).origin === location.origin), core = files.find(r => /voice_core/.test(r.name)), ms = x => Math.round(x ?? 0);
+    log('app', `opened: page +${ms(n?.responseEnd)}, ${files.length} files +${ms(Math.max(0, ...files.map(r => r.responseEnd)))} (${files.filter(r => r.transferSize > 0).length} from the network), core +${ms(core?.responseEnd)}, drawn +${ms(performance.now())} with ${current ? model.messages(current).length : 0} kept messages, ${navigator.serviceWorker?.controller ? 'service worker' : 'no service worker'}, ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'installed' : 'in a tab'}`);
+  } catch (e) { log('app', `opening not measured: ${e.message}`); }
+}
 function renderConn(info) {
   // After an outage the timeline is the evidence; send it once (at most every 2 min).
   if (info.state === 'live' && lastState !== 'live' && lastState !== 'connecting' && Date.now() - lastAutoLogMs > 120000 && cfg.relayStreamId) { lastAutoLogMs = Date.now(); sendLog('reconnected after ' + lastState); }
@@ -1244,15 +1286,18 @@ $('dbg-clear').onclick = () => { log.clear(); renderDebug(); };
 $('dbg-kick').onclick = () => events.kick('manual');
 $('dbg-ping').onclick = async () => { const r = await checkVoice(); toast(r.text); renderDebug(); };
 
+function useRouting(r) { model.setPriorities(r.priorities); model.setClosed(r.closed, name => name === current); }
 async function checkVoice() {
   const r = await voice.ping();
   voiceState = r.ok ? {ok: true, text: `ok rtt=${r.totalMs}ms stt=${r.workers?.stt} tts=${r.workers?.tts} active=${r.active} up=${r.uptimeS}s`} : {ok: false, text: `NOT responding: ${r.error}`};
-  if (r.ok && r.priorities) { model.setPriorities(r.priorities); model.setClosed(r.closed, name => name === current); renderUnread(); }   // human-manager order of the agent list
+  if (r.ok && r.priorities) { useRouting(r); store.set('voice2-routing', {priorities: r.priorities, closed: r.closed}); renderUnread(); }   // human-manager order of the agent list
   log('voice', voiceState.text);
   return voiceState;
 }
 
-function persist() { vctl.prebuildCommands(); clearTimeout(persist.t); persist.t = setTimeout(() => store.set('voice2-cache', model.snapshot(current)), 800); }
+function persist() { vctl.prebuildCommands(); clearTimeout(persist.t); persist.t = setTimeout(saveCache, 800); }
+/** What the next opening shows at once. A browser gives a page about 5 MB: with long messages the whole did not fit, nothing was kept, and the page opened empty. */
+function saveCache() { if (![600, 300, 120, 40, 15, 5].some(n => store.set('voice2-cache', model.snapshot(current, n)))) log('app', 'no room to keep messages for the next opening'); }
 
 const events = createEvents({core, zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn});
 
@@ -1367,7 +1412,12 @@ let updateShown = false, latestBuild = '', failedBuild = '', swapping = false;
 // 🧑 2026-11-30 "the live reload could pretty much happen anywhere ... the plane flying while swapping parts in": playback no longer blocks a swap (the new version resumes the chunk); only an open input session, speech or a send in flight does
 // 🧑 2026-12-02 "the live swap waits for idle and the human is never idle" (log 18:43: still on the old build with idle=false): nothing blocks a swap any more. Playback, an input or command session,
 // a manual dictation and the draft are carried over (`stop` / the handoff below); sends in flight are saved and resent by the next version.
-const idle = () => true;
+// 🧑 2026-12-26 "I was cut off mid input again ... never let this happen again": the clips of a reply still being transcribed are not carried over, so a swap waits for the end of an open
+// reply and of its transcription (minutes at most, `REPLY_WAIT_MS`), and for a dictation by hand. A reading and a typed draft go on in the next version: they never held it back since 2026-12-02.
+// A session that never ends (a room that is never quiet) holds it at most `SWAP_WAIT_MS`: then its words go on in the next version, once no clip is under way.
+const SWAP_WAIT_MS = 600_000;
+let swapWaiting = 0;
+const idle = () => !vctl.unfinished() && (!(vctl.sessionOpen() || dictation.active()) || (swapWaiting > 0 && Date.now() - swapWaiting > SWAP_WAIT_MS));
 async function checkForUpdate() {
   const mine = BUILD.replace(/^v2\.0-?/, '');
   if (!mine) return;   // unbuilt page: nothing to compare
@@ -1382,8 +1432,11 @@ async function checkForUpdate() {
   swapWhenIdle();
 }
 /** 🧑 "The web app should not refresh itself. It should live reload the script it's running." and "when the browser page reloads ... the pad loses its ability to get voice ... in voice control, the user does not click": swaps the app code in place (`boot.mjs`), also while voice control is on. A refused or failed swap keeps this version running. */
+/** Reload into the newest version: the kept page would open the version before. */
+async function reloadNewest() { try { for (const k of await caches.keys()) if (k.startsWith('shell-')) await caches.delete(k); } catch { /* no Cache Storage */ } location.reload(); }
 async function swapWhenIdle() {
   if (!latestBuild || swapping || failedBuild === latestBuild) return;
+  if (!idle()) { if (!swapWaiting) { swapWaiting = Date.now(); log('app', `${latestBuild} waits for the end of the reply`); } clearTimeout(swapWhenIdle.t); swapWhenIdle.t = setTimeout(swapWhenIdle, 2000); return; }
   swapping = true;
   log('app', `swapping to ${latestBuild} in place`);
   const r = await host.swap();
@@ -1391,9 +1444,12 @@ async function swapWhenIdle() {
   swapping = false;
   if (r.busy || r.retry) { log('app', `swap to ${latestBuild} not done yet (${r.error ?? 'busy'}), trying again`); swapWhenIdle.t = setTimeout(swapWhenIdle, r.busy ? 1000 : 5000); return; }
   failedBuild = latestBuild; log('app', `swap not done, still on ${BUILD}: ${r.error}`);
-  showBanner(t('banner.update'), 'tap', () => location.reload());   // the new version cannot start in place: only then a reload (a tap is a gesture, so the microphone can be asked again)
+  showBanner(t('banner.update'), 'tap', reloadNewest);   // the new version cannot start in place: only then a reload (a tap is a gesture, so the microphone can be asked again)
 }
-setTimeout(checkForUpdate, 8000); setInterval(checkForUpdate, 15000);
+// an installed app opens without a connection from what the service worker keeps (`sw.js`); an old version opened under v/ keeps nothing. A new version's worker is fetched here too, after the live update
+if ('serviceWorker' in navigator && BUILD.includes('-') && !/\/v\/[0-9a-f]{10}\//.test(location.pathname)) setTimeout(() => navigator.serviceWorker.register('sw.js', {updateViaCache: 'none'}).then(r => log('app', `service worker ${r?.active ? 'on' : 'installing'}`), error => log('app', `service worker: ${error.message}`)), 3000);
+setTimeout(checkForUpdate, 3000);   // the page opens from its kept copy, so a newer version is looked for soon
+ setInterval(checkForUpdate, 15000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 
 // ---- start ----
@@ -1402,8 +1458,10 @@ renderRate(); renderAuto(); renderPrevButton(); $('prev-agent').onclick = switch
 vctl.start();
 { const open = store.get('voice2-open-reply', null);   // the page was reloaded in the middle of a spoken reply: its words wait in its thread's box, unsent (a swap of the version goes on with it)
   if (open && !handoff) { store.set('voice2-open-reply', null); if (open.topic && open.text) { store.set('voice2-draft:' + open.topic, open.text); log('app', 'words of a spoken reply cut off by a reload are back in the box'); } } }
-if (current) { draftEl.value = store.get('voice2-draft:' + current, ''); renderFeed(); renderUnread(); }
+if (current) draftEl.value = store.get('voice2-draft:' + current, '');
+renderFeed(); renderUnread();
 autosize();
+if (!handoff) logOpening();
 renderConn(events.info());
 events.start();
 restoreOutbox();
@@ -1422,14 +1480,14 @@ if (handoff) {
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${navCut() ? `; cut off at ${navCut().msgId}:${navCut().idx}` : ''}`);
 }
-window.__voice = {sendLocal: (text, items) => sendLocal(text, items), sendTick: () => sendStep(1, [], Number(zulip.isOnline())), resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current, switchTopic: (to, manual) => switchTopic(to, manual)};
+window.__voice = {swapLate: () => { swapWaiting = 1; }, saveCache, sendLocal: (text, items) => sendLocal(text, items), sendTick: () => sendStep(1, [], Number(zulip.isOnline())), resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current, switchTopic: (to, manual) => switchTopic(to, manual)};
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
   const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !tap.hold();
   const handoff = {userHold: tap.hold(), follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD, wasPlaying, vc: vctl.snapshot(), dict: dictation.snapshot()};
   const step = (what, fn) => { try { fn(); } catch (error) { log('app', `stop ${what}: ${error.message}`); } };
   step('events', () => events.stop());   // the next version registers a fresh queue
-  step('cache', () => { clearTimeout(persist.t); store.set('voice2-cache', model.snapshot(current)); });
+  step('cache', () => { clearTimeout(persist.t); saveCache(); });
   step('draft', saveDraft);
   step('voice control', () => vctl.detach());   // the microphone stays open in `kept`
   step('player', () => player.detach());

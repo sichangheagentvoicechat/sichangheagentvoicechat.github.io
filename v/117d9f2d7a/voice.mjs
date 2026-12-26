@@ -1,7 +1,7 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=381db83664';
-import {clipSeconds} from './recorder.mjs?v=381db83664';
+import {t} from './i18n.mjs?v=117d9f2d7a';
+import {clipSeconds} from './recorder.mjs?v=117d9f2d7a';
 const LOG_ENCODED_MAX = 8500;   // the encoded text of one part: the request message around it must stay under Zulip's 10000 characters
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;
@@ -21,7 +21,7 @@ export function packParts(items) {
   return out;
 }
 
-export function createVoice({zulip, cfg, log, onDelay}) {
+export function createVoice({zulip, cfg, log, onDelay, onPosted}) {
   const pending = new Map();
   const bundles = new Map();
 
@@ -82,6 +82,7 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     const post = () => zulip.call('POST', 'messages', {type: 'stream', to: cfg.relayStreamId, topic: op, content: JSON.stringify({voice: 1, id, op, ...fields})});
     const posted = await (patient ? patiently(post) : post());
     if (!posted.ok) { pending.delete(id); return {ok: false, error: posted.error}; }
+    onPosted?.();
     for (const at of [8000, timeoutMs - 3000]) if (at > 0 && at < timeoutMs) setTimeout(() => { if (pending.has(id)) catchUp(); }, at);   // a missed result is read back before giving up
     setTimeout(() => { if (pending.delete(id)) giveUp(null); }, timeoutMs);
     const postedMs = performance.now() - sentMs;
@@ -166,16 +167,16 @@ export function createVoice({zulip, cfg, log, onDelay}) {
     const xs = sttTimes.filter(t => t.audioS >= 2).slice(-8).map(t => t.work / t.audioS).sort((p, r) => p - r);
     return xs.length >= 3 ? Math.max(20, xs[xs.length >> 1]) : 100;
   }
-  /** `{ok: true, text}` for a WAV blob. `noise`: the clip is a background-noise snippet for the relay to keep (7 days) instead of transcribing; the text is empty. */
-  async function stt(blob, prompt, kws, {patient = false, lang, noise = false} = {}) {
+  /** `{ok: true, text}` for a WAV blob. `noise`: the clip is a background-noise snippet for the relay to keep (7 days) instead of transcribing; the text is empty. `background`: every other clip goes first; `preview`: the same, for a clip whose final version follows. */
+  async function stt(blob, prompt, kws, {patient = false, lang, noise = false, background = false, preview = false} = {}) {
     const form = new FormData();
     form.append('file', blob, `dictation-${Date.now()}.wav`);
     const upload = () => zulip.call('POST', 'user_uploads', form, {timeoutMs: 30000});
     const up = await (patient ? patiently(upload) : upload());
     if (!up.ok) return {ok: false, error: up.error};
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await request('stt', {uri: up.data.uri, attachment: `[audio](${up.data.uri})`, ...(prompt ? {prompt} : {}), ...(kws ? {kws: true} : {}), ...(lang ? {lang} : {}), ...(noise ? {noise: true} : {})}, 60000, undefined, patient);
-      if (r.ok) { sttTimes.push({at: Date.now(), roundTrip: r.totalMs, work: r.result.timings?.workMs ?? 0, audioS: clipSeconds(blob)}); if (sttTimes.length > 30) sttTimes.shift(); }
+      const r = await request('stt', {uri: up.data.uri, attachment: `[audio](${up.data.uri})`, ...(prompt ? {prompt} : {}), ...(kws ? {kws: true} : {}), ...(lang ? {lang} : {}), ...(noise ? {noise: true} : {}), ...(background ? {background: true} : {}), ...(preview ? {preview: true} : {})}, 60000, undefined, patient);
+      if (r.ok && !background && !preview) { sttTimes.push({at: Date.now(), roundTrip: r.totalMs, work: r.result.timings?.workMs ?? 0, audioS: clipSeconds(blob)}); if (sttTimes.length > 30) sttTimes.shift(); }
       if (r.ok) return {ok: true, text: r.result.text.trim(), timings: {...r.result.timings, roundTripMs: r.totalMs}, noSpeechProb: r.result.noSpeechProb, avgLogprob: r.result.avgLogprob, kws: r.result.kws};
       if (attempt === 2) return r;
     }

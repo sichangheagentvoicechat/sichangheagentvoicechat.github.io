@@ -1,27 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=117d9f2d7a';
-import {createLatency} from './latency.mjs?v=117d9f2d7a';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=117d9f2d7a';
-import {useCore} from './text.mjs?v=117d9f2d7a';
-import {createVoice} from './voice.mjs?v=117d9f2d7a';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=117d9f2d7a';
-import {createPlayer} from './player.mjs?v=117d9f2d7a';
-import {createTurn} from './turn.mjs?v=117d9f2d7a';
-import {createModel, parsed, itemsOf} from './model.mjs?v=117d9f2d7a';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=117d9f2d7a';
-import {store} from './store.mjs?v=117d9f2d7a';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=117d9f2d7a';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=117d9f2d7a';
-import {createReads} from './reads.mjs?v=117d9f2d7a';
-import {createVoiceControl} from './voicecontrol.mjs?v=117d9f2d7a';
-import {createDictation} from './dictation.mjs?v=117d9f2d7a';
-import {rankTopics} from './grammar.mjs?v=117d9f2d7a';
-import {createRecent, netKind} from './recent.mjs?v=117d9f2d7a';
-import {shouldReport, reportText} from './playwait.mjs?v=117d9f2d7a';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=117d9f2d7a';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=117d9f2d7a';
+import {createLog} from './log.mjs?v=8ce8c924db';
+import {createLatency} from './latency.mjs?v=8ce8c924db';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=8ce8c924db';
+import {useCore} from './text.mjs?v=8ce8c924db';
+import {createVoice} from './voice.mjs?v=8ce8c924db';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=8ce8c924db';
+import {createPlayer} from './player.mjs?v=8ce8c924db';
+import {createTurn} from './turn.mjs?v=8ce8c924db';
+import {createModel, parsed, itemsOf} from './model.mjs?v=8ce8c924db';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=8ce8c924db';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=8ce8c924db';
+import {store} from './store.mjs?v=8ce8c924db';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=8ce8c924db';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=8ce8c924db';
+import {createReads} from './reads.mjs?v=8ce8c924db';
+import {createVoiceControl} from './voicecontrol.mjs?v=8ce8c924db';
+import {createDictation} from './dictation.mjs?v=8ce8c924db';
+import {rankTopics} from './grammar.mjs?v=8ce8c924db';
+import {createRecent, netKind} from './recent.mjs?v=8ce8c924db';
+import {shouldReport, reportText} from './playwait.mjs?v=8ce8c924db';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=8ce8c924db';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=8ce8c924db';
 
-const BUILD = 'v2.0-117d9f2d7a';
+const BUILD = 'v2.0-8ce8c924db';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -741,7 +742,7 @@ function switchTopic(topic, confirmed = false) {
   store.set('voice2-topic', topic);
   renderPrevButton();
   $('draft').value = store.get('voice2-draft:' + topic, '');
-  autosize();
+  photos.render(); autosize();
   hasEarlier = false;
   renderFeed();
   closePicker();
@@ -826,32 +827,32 @@ function setSide(on) { sideOn = on; store.set('voice2-side', on); applyDock(); }
 $('side-close').onclick = () => { if (docked()) setSide(false); else $('picker').close(); };
 sideMq.addEventListener('change', applyDock);
 
-// ---- attachments: upload to Zulip, then the link goes into the draft like any message text ----
-$('attach').onclick = () => $('attach-input').click();
-$('attach-input').onchange = async e => {
-  const files = [...e.target.files]; e.target.value = '';
-  if (!files.length) return;
-  toast(t('toast.uploading', {n: files.length}));
-  $('attach').classList.add('busy');   // 🧑 buttons show they are loading
-  const links = [];
-  try {
-  for (const file of files) {
+// ---- files added to a message (photos.mjs): previews above the box until it is sent ----
+const photos = createPhotos({tray: $('photos'), current: () => current, urlOf: attUrl, store, log, t, toast, onChange: () => autosize(), voiceBusy: () => vctl.unfinished(), failed: () => cue('upload_failed'),
+  async upload(file) {
     const form = new FormData(); form.append('file', file, file.name || `photo-${Date.now()}`);
     const up = await zulip.call('POST', 'user_uploads', form, {timeoutMs: 120000});
-    log('att', `upload ${file.name} ${file.size}B: ${up.ok ? 'ok' : up.error}`);
-    if (up.ok) links.push(`[${(file.name || 'file').replace(/[\[\]]/g, '')}](${up.data.uri})`);
-    else { cue('upload_failed'); flash('✕'); toast(t('toast.uploadFailed', {name: file.name, error: up.error})); }
-  }
-  } finally { $('attach').classList.remove('busy'); }
-  if (!links.length) return;
-  draftEl.value = [draftEl.value.trimEnd(), ...links].filter(Boolean).join('\n'); autosize(); saveDraft();
-  toast(links.length > 1 ? t('toast.attachedN') : t('toast.attached1'));
-};
+    return up.ok ? {ok: true, uri: up.data.uri} : {ok: false, error: up.error};
+  },
+  post: (topic, text) => enqueue(newLocal(text, null, topic))});
+$('attach').onclick = () => $('attach-input').click();
+$('attach-input').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) photos.add(files); };
+{ const hasFiles = e => [...e.dataTransfer?.types ?? []].includes('Files'), mark = on => document.documentElement.classList.toggle('dropping', on);
+  document.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); if (!current) return; e.dataTransfer.dropEffect = 'copy'; mark(true); clearTimeout(mark.t); mark.t = setTimeout(() => mark(false), 300); });   // it fires all the time while something is held over the page
+  document.addEventListener('drop', async e => {
+    mark(false);
+    if (!hasFiles(e)) { if (isLocalPath(e.dataTransfer?.getData('text/plain') || e.dataTransfer?.getData('text/uri-list'))) { e.preventDefault(); toast(t('photo.path')); } return; }
+    e.preventDefault();   // else the browser leaves the page to show the file
+    const topic = current;   // reading a folder takes a moment, and another conversation may be open by then
+    if (!topic) return;
+    const {files, skipped} = await dropped(e.dataTransfer);
+    photos.add(files, skipped, topic);
+  }); }
 
 // ---- composer: typing and sending ----
 const draftEl = $('draft');
 let localCounter = 0;
-function autosize() { draftEl.style.height = 'auto'; $('composer').classList.toggle('tall', dictation.active() || draftEl.value.length > 28 || draftEl.value.includes('\n')); draftEl.style.height = Math.min(draftEl.scrollHeight, innerHeight * 0.4) + 'px'; $('send').disabled = !dictation.active() && !draftEl.value.trim(); }
+function autosize() { draftEl.style.height = 'auto'; $('composer').classList.toggle('tall', dictation.active() || draftEl.value.length > 28 || draftEl.value.includes('\n')); draftEl.style.height = Math.min(draftEl.scrollHeight, innerHeight * 0.4) + 'px'; $('send').disabled = !dictation.active() && !draftEl.value.trim() && !photos.any(current); }
 function saveDraft() { if (current) store.set('voice2-draft:' + current, draftEl.value); }
 draftEl.addEventListener('input', () => { autosize(); saveDraft(); });
 draftEl.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); $('composer').requestSubmit(); } });
@@ -924,16 +925,19 @@ function enqueue(local) {
     if (stick) feed.scrollTop = feed.scrollHeight;
   }
   sendStep(0, [local.localId, local.topic, local.text], local.items ? 1 : 0, Number(zulip.isOnline()));
+  if (local.items) photos.follow(local.topic);
   return local;
 }
 function sendLocal(text, items, topic) { return enqueue(newLocal(text, items, topic)); }
+const MAX_MESSAGE = 10000;   // Zulip's limit, in characters
 function send() {
   const text = draftEl.value.trim();
-  if (!text || !current) return;
-  vctl.closeForManualSend();
-  draftEl.value = '';
-  saveDraft(); autosize();
-  enqueue(newLocal(text));
+  if (!current || (!text && !photos.any(current))) return;
+  if (text) { vctl.closeForManualSend(); draftEl.value = ''; saveDraft(); }
+  const links = photos.take(current).join('\n'), all = [text, links].filter(Boolean).join('\n');
+  autosize();
+  if (all.length <= MAX_MESSAGE) { if (all) enqueue(newLocal(all)); }
+  else { enqueue(newLocal(text)); if (links) enqueue(newLocal(links)); }
 }
 
 /** Unsent messages survive a reload: queued/sending/failed locals are saved (voice clips as base64 WAV) and re-sent with the same id. */
@@ -1146,8 +1150,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=117d9f2d7a'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=117d9f2d7a'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=8ce8c924db'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=8ce8c924db'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1460,7 +1464,7 @@ vctl.start();
   if (open && !handoff) { store.set('voice2-open-reply', null); if (open.topic && open.text) { store.set('voice2-draft:' + open.topic, open.text); log('app', 'words of a spoken reply cut off by a reload are back in the box'); } } }
 if (current) draftEl.value = store.get('voice2-draft:' + current, '');
 renderFeed(); renderUnread();
-autosize();
+photos.restore(handoff?.files); autosize();
 if (!handoff) logOpening();
 renderConn(events.info());
 events.start();
@@ -1484,7 +1488,7 @@ window.__voice = {swapLate: () => { swapWaiting = 1; }, saveCache, sendLocal: (t
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
   const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !tap.hold();
-  const handoff = {userHold: tap.hold(), follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD, wasPlaying, vc: vctl.snapshot(), dict: dictation.snapshot()};
+  const handoff = {userHold: tap.hold(), follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD, wasPlaying, vc: vctl.snapshot(), dict: dictation.snapshot(), files: photos.stop()};
   const step = (what, fn) => { try { fn(); } catch (error) { log('app', `stop ${what}: ${error.message}`); } };
   step('events', () => events.stop());   // the next version registers a fresh queue
   step('cache', () => { clearTimeout(persist.t); saveCache(); });
