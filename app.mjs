@@ -1,27 +1,27 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=a98e127025';
-import {createLatency} from './latency.mjs?v=a98e127025';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=a98e127025';
-import {useCore} from './text.mjs?v=a98e127025';
-import {createVoice} from './voice.mjs?v=a98e127025';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=a98e127025';
-import {createPlayer} from './player.mjs?v=a98e127025';
-import {createTurn} from './turn.mjs?v=a98e127025';
-import {createModel, parsed, itemsOf} from './model.mjs?v=a98e127025';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=a98e127025';
-import {store} from './store.mjs?v=a98e127025';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=a98e127025';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=a98e127025';
-import {createReads} from './reads.mjs?v=a98e127025';
-import {createVoiceControl} from './voicecontrol.mjs?v=a98e127025';
-import {createDictation} from './dictation.mjs?v=a98e127025';
-import {rankTopics} from './grammar.mjs?v=a98e127025';
-import {createRecent, netKind} from './recent.mjs?v=a98e127025';
-import {shouldReport, reportText} from './playwait.mjs?v=a98e127025';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=a98e127025';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=a98e127025';
+import {createLog} from './log.mjs?v=c4feb7a02f';
+import {createLatency} from './latency.mjs?v=c4feb7a02f';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=c4feb7a02f';
+import {useCore} from './text.mjs?v=c4feb7a02f';
+import {createVoice} from './voice.mjs?v=c4feb7a02f';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=c4feb7a02f';
+import {createPlayer} from './player.mjs?v=c4feb7a02f';
+import {createTurn} from './turn.mjs?v=c4feb7a02f';
+import {createModel, parsed, itemsOf} from './model.mjs?v=c4feb7a02f';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=c4feb7a02f';
+import {store} from './store.mjs?v=c4feb7a02f';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=c4feb7a02f';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=c4feb7a02f';
+import {createReads} from './reads.mjs?v=c4feb7a02f';
+import {createVoiceControl} from './voicecontrol.mjs?v=c4feb7a02f';
+import {createDictation} from './dictation.mjs?v=c4feb7a02f';
+import {rankTopics} from './grammar.mjs?v=c4feb7a02f';
+import {createRecent, netKind} from './recent.mjs?v=c4feb7a02f';
+import {shouldReport, reportText} from './playwait.mjs?v=c4feb7a02f';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=c4feb7a02f';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=c4feb7a02f';
 
-const BUILD = 'v2.0-a98e127025';
+const BUILD = 'v2.0-c4feb7a02f';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -1146,8 +1146,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=a98e127025'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=a98e127025'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=c4feb7a02f'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=c4feb7a02f'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1412,7 +1412,12 @@ let updateShown = false, latestBuild = '', failedBuild = '', swapping = false;
 // 🧑 2026-11-30 "the live reload could pretty much happen anywhere ... the plane flying while swapping parts in": playback no longer blocks a swap (the new version resumes the chunk); only an open input session, speech or a send in flight does
 // 🧑 2026-12-02 "the live swap waits for idle and the human is never idle" (log 18:43: still on the old build with idle=false): nothing blocks a swap any more. Playback, an input or command session,
 // a manual dictation and the draft are carried over (`stop` / the handoff below); sends in flight are saved and resent by the next version.
-const idle = () => true;
+// 🧑 2026-12-26 "I was cut off mid input again ... never let this happen again": the clips of a reply still being transcribed are not carried over, so a swap waits for the end of an open
+// reply and of its transcription (minutes at most, `REPLY_WAIT_MS`), and for a dictation by hand. A reading and a typed draft go on in the next version: they never held it back since 2026-12-02.
+// A session that never ends (a room that is never quiet) holds it at most `SWAP_WAIT_MS`: then its words go on in the next version, once no clip is under way.
+const SWAP_WAIT_MS = 600_000;
+let swapWaiting = 0;
+const idle = () => !vctl.unfinished() && (!(vctl.sessionOpen() || dictation.active()) || (swapWaiting > 0 && Date.now() - swapWaiting > SWAP_WAIT_MS));
 async function checkForUpdate() {
   const mine = BUILD.replace(/^v2\.0-?/, '');
   if (!mine) return;   // unbuilt page: nothing to compare
@@ -1431,6 +1436,7 @@ async function checkForUpdate() {
 async function reloadNewest() { try { for (const k of await caches.keys()) if (k.startsWith('shell-')) await caches.delete(k); } catch { /* no Cache Storage */ } location.reload(); }
 async function swapWhenIdle() {
   if (!latestBuild || swapping || failedBuild === latestBuild) return;
+  if (!idle()) { if (!swapWaiting) { swapWaiting = Date.now(); log('app', `${latestBuild} waits for the end of the reply`); } clearTimeout(swapWhenIdle.t); swapWhenIdle.t = setTimeout(swapWhenIdle, 2000); return; }
   swapping = true;
   log('app', `swapping to ${latestBuild} in place`);
   const r = await host.swap();
@@ -1474,7 +1480,7 @@ if (handoff) {
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in
   log('app', handoff.restored ? `swap not done, still on ${BUILD}: ${handoff.restored}` : `swapped in from ${handoff.build}${navCut() ? `; cut off at ${navCut().msgId}:${navCut().idx}` : ''}`);
 }
-window.__voice = {saveCache, sendLocal: (text, items) => sendLocal(text, items), sendTick: () => sendStep(1, [], Number(zulip.isOnline())), resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current, switchTopic: (to, manual) => switchTopic(to, manual)};
+window.__voice = {swapLate: () => { swapWaiting = 1; }, saveCache, sendLocal: (text, items) => sendLocal(text, items), sendTick: () => sendStep(1, [], Number(zulip.isOnline())), resumeAfterPause: () => resumeAfterPause(), model, player, events, voice, zulip, log, vctl, build: BUILD, cfg: () => ({...cfg, key: '…'}), current: () => current, switchTopic: (to, manual) => switchTopic(to, manual)};
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
   const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !tap.hold();

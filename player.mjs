@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=a98e127025';
-import {pace as createPace} from './vcore.mjs?v=a98e127025';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=a98e127025';
+import {speechLang} from './i18n.mjs?v=c4feb7a02f';
+import {pace as createPace} from './vcore.mjs?v=c4feb7a02f';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=c4feb7a02f';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
