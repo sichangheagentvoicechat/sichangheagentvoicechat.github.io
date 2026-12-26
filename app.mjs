@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=8ce8c924db';
-import {createLatency} from './latency.mjs?v=8ce8c924db';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=8ce8c924db';
-import {useCore} from './text.mjs?v=8ce8c924db';
-import {createVoice} from './voice.mjs?v=8ce8c924db';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=8ce8c924db';
-import {createPlayer} from './player.mjs?v=8ce8c924db';
-import {createTurn} from './turn.mjs?v=8ce8c924db';
-import {createModel, parsed, itemsOf} from './model.mjs?v=8ce8c924db';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=8ce8c924db';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=8ce8c924db';
-import {store} from './store.mjs?v=8ce8c924db';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=8ce8c924db';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=8ce8c924db';
-import {createReads} from './reads.mjs?v=8ce8c924db';
-import {createVoiceControl} from './voicecontrol.mjs?v=8ce8c924db';
-import {createDictation} from './dictation.mjs?v=8ce8c924db';
-import {rankTopics} from './grammar.mjs?v=8ce8c924db';
-import {createRecent, netKind} from './recent.mjs?v=8ce8c924db';
-import {shouldReport, reportText} from './playwait.mjs?v=8ce8c924db';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=8ce8c924db';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=8ce8c924db';
+import {createLog} from './log.mjs?v=6a73299641';
+import {createLatency} from './latency.mjs?v=6a73299641';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=6a73299641';
+import {useCore} from './text.mjs?v=6a73299641';
+import {createVoice} from './voice.mjs?v=6a73299641';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=6a73299641';
+import {createPlayer} from './player.mjs?v=6a73299641';
+import {createTurn} from './turn.mjs?v=6a73299641';
+import {createModel, parsed, itemsOf} from './model.mjs?v=6a73299641';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=6a73299641';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=6a73299641';
+import {store} from './store.mjs?v=6a73299641';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=6a73299641';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=6a73299641';
+import {createReads} from './reads.mjs?v=6a73299641';
+import {createVoiceControl} from './voicecontrol.mjs?v=6a73299641';
+import {createDictation} from './dictation.mjs?v=6a73299641';
+import {rankTopics} from './grammar.mjs?v=6a73299641';
+import {createRecent, netKind} from './recent.mjs?v=6a73299641';
+import {shouldReport, reportText} from './playwait.mjs?v=6a73299641';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=6a73299641';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=6a73299641';
 
-const BUILD = 'v2.0-8ce8c924db';
+const BUILD = 'v2.0-6a73299641';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -893,6 +893,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
 const vctl = createVoiceControl({
   showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   turn, current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
+  sendLate: (text, items, topic) => enqueue(newLocal(text, items, topic)),   // not `sendLocal`: photos chosen since wait for the next reply
 });
 const dictation = createDictation({
   policy, turn, log, player, voice, recorder: () => vctl.recorder, draft: draftEl, autosize, saveDraft, send, sendLocal, resumeAfterPause, holdPlayback, maybeAutoplay,
@@ -925,10 +926,13 @@ function enqueue(local) {
     if (stick) feed.scrollTop = feed.scrollHeight;
   }
   sendStep(0, [local.localId, local.topic, local.text], local.items ? 1 : 0, Number(zulip.isOnline()));
-  if (local.items) photos.follow(local.topic);
   return local;
 }
-function sendLocal(text, items, topic) { return enqueue(newLocal(text, items, topic)); }
+function sendLocal(text, items, topic) {
+  const local = enqueue(newLocal(text, items, topic));
+  if (items) photos.follow(local.topic);
+  return local;
+}
 const MAX_MESSAGE = 10000;   // Zulip's limit, in characters
 function send() {
   const text = draftEl.value.trim();
@@ -1150,8 +1154,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=8ce8c924db'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=8ce8c924db'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=6a73299641'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=6a73299641'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

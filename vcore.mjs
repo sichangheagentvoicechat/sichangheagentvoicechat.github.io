@@ -24,6 +24,7 @@ function parse(out) {
         case 'draft': case 'heard': case 'switch': case 'switch_next': case 'log': return {kind: f[0], text: f[1]};
         case 'navigate': return {kind: 'navigate', nav: {dir: Number(f[1]), count: Number(f[2]), whole: f[3] === '1', unread: f[4] === '1', restart: f[5] === '1', end: f[6] === '1'}};
         case 'warm': return {kind: 'warm', names: f.slice(1)};
+        case 'send_late': return {kind: 'send_late', thread: f[1], text: f[2] ?? '', utts: f.slice(3).map(Number)};   // speech of a reply sent by hand, for the thread that reply went to
         case 'unheard': return {kind: 'unheard', utts: f.slice(1).map(Number)};
         case 'read_from': return {kind: 'read_from', id: Number(f[1]), chunk: Number(f[2])};
         case 'notify': return {kind: 'notify', prompt: prompt(f[1])};
