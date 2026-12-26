@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=aabf383b04';
-import {pace as createPace} from './vcore.mjs?v=aabf383b04';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=aabf383b04';
+import {speechLang} from './i18n.mjs?v=c4feb7a02f';
+import {pace as createPace} from './vcore.mjs?v=c4feb7a02f';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=c4feb7a02f';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -47,12 +47,21 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   // started the reading paused and it stayed paused). It goes on as soon as the line is free; a pause the human or the core asked for (`PAUSE`) is never undone here.
   let gateHeld = false;
   function releaseGateHold() { if (gateHeld && status === 'paused' && mayPlay() && !saying) { log('audio', 'hold over: resuming'); feed(RESUME); } }
+  const playingOn = new Map();   // element -> ends the sound now on it
   /** Plays `url` on `el`; resolves when it ends, is paused (cancel), fails, or overruns `ms` by 1.5 s. */
   const playToEnd = (el, url, ms, job) => new Promise(done => {
-    const fin = () => { el.onended = el.onerror = el.onpause = null; clearTimeout(t); done(); };
-    const t = setTimeout(fin, ms + 1500);
-    el.src = url; el.onended = el.onerror = el.onpause = fin;
-    el.play().catch(fin); job.start(ms);
+    playingOn.get(el)?.('replaced');   // a sound still on the element is over
+    const began = performance.now(); let again = false;
+    const fin = why => { const at = performance.now() - began; if (playingOn.get(el) === fin && at < ms / 2) log('audio', `sound of ${Math.round(ms)}ms over after ${Math.round(at)}ms: ${why ?? 'stopped'}`); if (playingOn.get(el) === fin) { playingOn.delete(el); el.onended = el.onerror = el.onpause = null; } clearTimeout(t); done(); };
+    const t = setTimeout(fin, ms + 1500, 'overrun');
+    playingOn.set(el, fin); job.stop = fin;
+    // events come late: one of the sound before this on the element finds it playing, and is not this sound's end
+    el.src = url; el.onended = el.onerror = el.onpause = e => {
+      // now and then the browser itself pauses a sound as it starts (Chromium, 1 in 240 right after the first tap's silent clip): it goes on, once. A stop of ours ends the job first and never comes here
+      if (e.type === 'pause' && el.paused && !el.ended && !el.error && !again && performance.now() - began < 300) { again = true; log('audio', 'a sound was paused by the browser as it started: goes on'); el.play().catch(e => fin(`play refused: ${e.name}: ${e.message}`)); return; }
+      if (el.ended || el.paused || el.error) fin(`${e.type} event, ${el.error ? 'error ' + el.error.code : el.ended ? 'ended' : 'paused'}`);
+    };
+    el.play().catch(e => fin(`play refused: ${e.name}: ${e.message}`)); job.start(ms);
   });
   const sayEl = audio.say, earEl = audio.ear, ambientEl = Object.assign(audio.ambient, {loop: true, volume: 0});   // the waiting sound (generated locally on first use)
   let ambientUrl = '', ambientSpans = [], ambientOn = false, ambientPlaying = false, ambientJob = null;
@@ -239,8 +248,13 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     if (myGen !== gen()) return {stale: true};
     if (!r.ok) { if (!r.timedOut) clips.delete(i); return {error: r.error}; }
     wait.mark('audio-url', r.bundle.part.id.slice(-18));
+    // 🧑 "Sometimes the web app takes forever to. Play a play playback." (reports 2026-12-23 21:23, 21:36, 21:48): the link was as old as the clip's preparation (68-123 s; it lives about
+    // a minute), the load failed and the speech was made again. An old link is renewed here; a fresh one costs nothing.
+    const link = await voice.clipUrl(r.bundle.part, URL_FRESH_MS);
+    if (myGen !== gen()) return {stale: true};
+    if (!link.ok) { clips.delete(i); return {error: link.error}; }   // the retry looks again, and has the speech made if the clip is gone (`clipFor`)
     const slot = victim();
-    const loaded = await load(slot, r.url, pace.audioLoadMs(deadline - Date.now()));   // a floor after a late render (`MIN_AUDIO_LOAD_MS`)
+    const loaded = await load(slot, link.url, pace.audioLoadMs(deadline - Date.now()));   // a floor after a late render (`MIN_AUDIO_LOAD_MS`)
     wait.mark(loaded === true ? 'canplay' : loaded === 'timeout' ? 'load-timeout' : 'load-failed');
     if (myGen !== gen()) return {stale: true};
     if (loaded === 'timeout') { clips.delete(i); return {error: 'audio load timed out'}; }   // the clip itself is fine: the retry loads it again, no new speech
@@ -251,6 +265,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
 
   /** Once the playing bundle is fully buffered, loads the next bundle into the idle slot so the hand-over is instant and survives a dead network. */
   let warming = false, pausedMs = null;
+  const unloadable = new Set();   // bundles that failed to load ahead: not tried again at every tick (25 times a second), only when they are played
   async function warmNext() {
     if (warming || !active || status !== 'playing') return;
     const el = active.el;
@@ -259,16 +274,19 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     warming = true;
     for (const at of pace.warm(keysFrom(from))) {
       const i = from + at, bundle = items[i] && bundleOf(items[i]);
-      if (!bundle || slots.some(s => s.bundleId === variantId(bundle.part) && s.ready)) continue;
+      if (!bundle || unloadable.has(bundle.part.id) || slots.some(s => s.bundleId === variantId(bundle.part) && s.ready)) continue;
       // 🧑 "The speech now. Repeats the first half of agent messages. And then ... it just cuts off": pre-loading picked its slot before an await, and playback could load another
       // bundle into the same slot meanwhile; pre-loading then labelled the slot with its own bundle, so playback later seeked inside the wrong audio. It now picks the slot after the
       // wait, skips slots mid-load, and labels the slot only if its own URL is still the one loaded there.
-      const r = await clipFor(i).url;
+      const made = await clipFor(i).url, link = made.ok ? await voice.clipUrl(made.bundle.part, URL_FRESH_MS) : made;   // the link may be older than it lives
+      const r = link.ok ? {...made, url: link.url} : link;
       const idle = slots.filter(s => s !== active && !(s.loadingUrl && !s.ready)).sort((a, b) => (a.ready ? 1 : 0) - (b.ready ? 1 : 0) || a.used - b.used)[0];
       // 🧑 log 2026-11-22 21:14 (same complaint): clipFor(i) is cached, so r.url can be an older bundle (a local batch) while bundleOf(items[i]) is now the service's newer one; the slot was
       // labelled with the newer bundle but held the older audio, so playback seeked with the wrong timeline. The label now always comes from the bundle whose URL was loaded.
       if (!r.ok || slots.some(s => s.bundleId === variantId(r.bundle.part) && s.ready)) continue;
-      if (idle && await load(idle, r.url) === true && idle.loadingUrl === r.url && idle !== active) { idle.ready = true; idle.bundleId = variantId(r.bundle.part); idle.used = Date.now(); log('audio', `warmed ${r.bundle.part.id.slice(-18)}`); }
+      const loaded = idle ? await load(idle, r.url) : null;
+      if (loaded === false) { unloadable.add(r.bundle.part.id); if (unloadable.size > 50) unloadable.delete(unloadable.values().next().value); }
+      if (loaded === true && idle.loadingUrl === r.url && idle !== active) { idle.ready = true; idle.bundleId = variantId(r.bundle.part); idle.used = Date.now(); log('audio', `warmed ${r.bundle.part.id.slice(-18)}`); }
     }
     warming = false;
   }
@@ -382,7 +400,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     unlock() {
       if (!unlocked) {
         unlocked = audio.unlocked = true;
-        for (const e of [sayEl, earEl]) { e.src = SILENCE; e.play().then(() => e.pause(), () => {}); }
+        for (const e of [sayEl, earEl]) { e.src = SILENCE; e.play().then(() => { if (e.src === SILENCE) e.pause(); }, () => {}); }   // not a sound that has started on it since
         for (const slot of slots) if (slot !== active && !slot.ready) { slot.el.src = SILENCE; slot.el.play().then(() => { if (slot.el.src === SILENCE) slot.el.pause(); }, err => { if (err.name === 'NotAllowedError') unlocked = false; }); }
         log('audio', 'unlocked by gesture');
       }
@@ -390,7 +408,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     },
     isUnlocked: () => unlocked,
     /** An app swap: silences this player's elements (they stay in `kept`) without telling the core or the app. */
-    detach() { sayGen++; ambientJob?.stop?.(); ambientJob = null; ambientPlaying = false; ambientEl.onplay = null; for (const el of [...slots.map(s => s.el), sayEl, earEl, ambientEl]) el.pause(); ambientOn = false; if (ambientSpans.length) ambientSpans.at(-1)[1] = Math.min(ambientSpans.at(-1)[1], Date.now()); },
+    detach() { sayGen++; for (const over of [...playingOn.values()]) over('swapped'); ambientJob?.stop?.(); ambientJob = null; ambientPlaying = false; ambientEl.onplay = null; for (const el of [...slots.map(s => s.el), sayEl, earEl, ambientEl]) el.pause(); ambientOn = false; if (ambientSpans.length) ambientSpans.at(-1)[1] = Math.min(ambientSpans.at(-1)[1], Date.now()); },
     /** The waiting sound: a quiet phone ringback, made locally, played through the audio actor; `ambient(true)` starts it at once (after any sound playing), `ambient(false)` stops it at once. */
     ambient(on) {
       if (on === ambientOn) return;
@@ -483,6 +501,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       for (const l of lists) { const first = l[0]; if (first && !warmedKeys.has(`${first.msgId}:${first.idx}`)) { warmedKeys.add(`${first.msgId}:${first.idx}`); warmQueue.push(l.slice(0, WARM_CHUNKS)); } }
       pumpWarm();
     },
+    /** Asks for the audio of `it`, which will be waited for in a moment; `play` finds it, or joins the request. */
+    prepare(it) { if (it && navigator.onLine !== false && !['service', 'local', 'join'].includes(sourceOf(it).source)) { log('audio', `chunk ${it.msgId}:${it.idx} asked for before its turn`); sendBatch([it]); } },
     /** Replaces the queue and plays `startIndex`. */
     play(newItems, startIndex = 0) { items = newItems; clips.clear(); pausedMs = null; feed(PLAY, items.length, startIndex); },
     /** Adds items; if the queue had drained, plays the first new one. */

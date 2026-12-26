@@ -1,7 +1,7 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=c4feb7a02f';
-import {createGate} from './gate.mjs?v=c4feb7a02f';
+import {t} from './i18n.mjs?v=117d9f2d7a';
+import {createGate} from './gate.mjs?v=117d9f2d7a';
 export const PAGE_CALLS_PER_MIN = 100;   // 🧑 "never hit rate limit whatsoever": the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -77,7 +77,7 @@ export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(.
 const compiled = {};
 const compile = url => WebAssembly.compileStreaming(fetch(url)).catch(e => { delete compiled[url.href]; throw e; });
 /** Loads the Rust core (`../core`, built to WASM by build.mjs); one instance per connection. */
-export async function loadCore(url = new URL('./voice_core.wasm?v=c4feb7a02f', import.meta.url)) {
+export async function loadCore(url = new URL('./voice_core.wasm?v=117d9f2d7a', import.meta.url)) {
   if (url.protocol === 'file:') {   // Node (unit tests): the cargo output that build.mjs makes
     const {readFile} = await import('node:fs/promises');
     return (await WebAssembly.instantiate(await readFile(new URL('../core/target/wasm32-unknown-unknown/release/voice_core.wasm', import.meta.url)))).instance.exports;
@@ -142,6 +142,13 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     else if (r.status === 429) { await zulip.gateClear(); feed(6, Date.now()); }   // rate limited: wait out the shared gate; not a connection failure
     else feed(7);
   }
+  /** The page just posted a message whose event must come by this connection: a poll open since before the post that has not returned `ECHO_MS` later is dead, and is asked again at once.
+   * (web log 2026-12-26 04:03: the network dropped a poll silently; its timeout came after 65 s, and until then transcripts were read back only 8 s late.) */
+  const ECHO_MS = 3000;
+  function posted() {
+    const poll = pollStartMs;
+    if (poll) setTimeout(() => { if (running && pollStartMs === poll) kick(`no event for ${ECHO_MS / 1000}s after a post: the poll is dead`); }, ECHO_MS);
+  }
   function kick(reason) {
     log('conn', `kick: ${reason}`);
     feed(1);
@@ -165,6 +172,7 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     /** Ends this connection (an app swap): no poll or timer continues, the in-flight poll is cut. The next version registers a fresh queue. */
     stop() { running = false; clearTimeout(timer); abort?.abort(); },
     kick,
+    posted,
     info,
     queueId: () => core.conn_has_queue(h) ? queueId : null,
     sleepMs,

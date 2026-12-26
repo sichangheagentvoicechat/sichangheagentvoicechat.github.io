@@ -1,5 +1,5 @@
 /** Interface language: a small message catalog (en, zh), `t(key, params)`, and DOM helpers. The voice keywords and command grammar are English in both languages. */
-import {store} from './store.mjs?v=aabf383b04';
+import {store} from './store.mjs?v=c4feb7a02f';
 
 export const LANG_KEY = 'voice2-lang';
 const LANGS = ['en', 'zh'];
@@ -13,7 +13,7 @@ const en = {
   'first-unread': 'Scroll to first unread message',
   'net.off': 'No connection. Messages and audio will resume by themselves.',
   'net.limited': p => `Zulip is rate limiting this account; resuming in ${p.s}s.`,
-  'conn.offline': 'Offline', 'offline.skip': 'Offline: needs the server, not done', 'conn.reconnecting': 'Reconnecting…',
+  'conn.offline': 'Offline', 'offline.queued': 'No connection: it is sent by itself when the connection is back', 'offline.skip': 'Offline: needs the server, not done', 'conn.reconnecting': 'Reconnecting…',
   'agent.choose': 'Choose agent', 'agent.chooseAria': 'Choose agent', 'agent.default': 'Agent',
   'conn.aria': 'Connection and debug', settings: 'Settings',
   prev: 'Previous message', next: 'Next message', play: 'Play', pause: 'Pause', 'find.aria': 'Switch agent',
@@ -28,7 +28,7 @@ const en = {
   'k.i': 'type a reply', 'k.slash': 'find agent', 'k.alt': 'previous / next agent in the list', 'k.v': 'voice control on / off', 'k.q': 'this list',
   'set.title': 'Settings', 'set.language': 'Language', 'set.version': 'Version', 'set.version.newest': 'Newest (updates itself)', 'set.autoplay': 'Autoplay new messages', 'set.voice': 'Voice control',
   'set.phrase': 'End word (blank: the language default)',
-  'set.help': `<b><span class="mn" data-m="input"></span> mode:</b> say the start word ("attention"), then talk: everything you say is your reply. Finish it with <b>tomato</b> (sends). Say <b>tornado</b> anywhere, in any mode, to cancel and discard at once (the old <b>cancel</b> still works through the server).<br><b><span class="mn" data-m="command"></span> mode:</b> say the command word (default <b>potato</b>; a double thump) from standby on its own: no start word is needed. While input mode is open (including right after "attention") it does nothing. Now only commands are heard, nothing becomes text, and each one answers with a tick. They chain in one breath. Commands: <b>skip forward</b> / <b>skip backward</b> (add a count: <b>skip forward three</b>; up to ten; past the last chunk it ends reading), <b>previous message</b>, <b>next message</b>, <b>first unread</b> (or <b>unread</b>: scroll to the first unread message of this agent; playback is untouched), <b>again</b>, <b>stop</b>, <b>play</b>, <b>switch to NAME</b>, <b>switch back</b>, <b>restore</b> (the reply you just cancelled is open again) (old <b>next</b>/<b>back</b> still work). Confirming a switch (<b>positive</b>) answers at once with the same double thump; then the new agent's unread messages start, or, if there are none, "Now on NAME" is spoken (never over a message); a falling pair means it was declined, cancelled or timed out. Answers to "Switch to NAME?": <b>positive</b> / <b>negative</b> (or yes / no), or <b>number one</b>, <b>number two</b>… Navigation and switching leave command mode; four seconds of quiet, or <b>tomato</b>, return to input mode with your draft kept.`,
+  'set.help': `<b><span class="mn" data-m="input"></span> mode:</b> say the start word ("attention"), then talk: everything you say is your reply. Finish it with <b>tomato</b> (sends). Say <b>potato</b> anywhere, in any mode, to cancel and discard at once (the old <b>cancel</b> still works through the server).<br><b><span class="mn" data-m="command"></span> mode:</b> say the command word (default <b>tornado</b>; a double thump) from standby on its own: no start word is needed. While input mode is open (including right after "attention") it does nothing. Now only commands are heard, nothing becomes text, and each one answers with a tick. They chain in one breath. Commands: <b>skip forward</b> / <b>skip backward</b> (add a count: <b>skip forward three</b>; up to ten; past the last chunk it ends reading), <b>previous message</b>, <b>next message</b>, <b>first unread</b> (or <b>unread</b>: scroll to the first unread message of this agent; playback is untouched), <b>again</b>, <b>stop</b>, <b>play</b>, <b>switch to NAME</b>, <b>switch back</b>, <b>restore</b> (the reply you just cancelled is open again) (old <b>next</b>/<b>back</b> still work). Confirming a switch (<b>positive</b>) answers at once with the same double thump; then the new agent's unread messages start, or, if there are none, "Now on NAME" is spoken (never over a message); a falling pair means it was declined, cancelled or timed out. Answers to "Switch to NAME?": <b>positive</b> / <b>negative</b> (or yes / no), or <b>number one</b>, <b>number two</b>… Navigation and switching leave command mode; four seconds of quiet, or <b>tomato</b>, return to input mode with your draft kept.`,
   'set.cancel': 'Cancel word (discards what you are saying, anywhere)',
   'set.cancel.note': 'Only the default cancel word is also recognised on the phone itself (instant). A different word is recognised by the server after you stop talking: slower.',
   'set.cmd': 'Command word', 'set.start': 'Start word',
@@ -47,11 +47,12 @@ const en = {
   'msg.switching': 'Switching to {name}', 'msg.empty': '(empty)', 'msg.items': p => `· ${p.n} item${p.n === 1 ? '' : 's'}`, 'msg.markRead': 'Mark read',
   'att.tapShow': ' · tap to show', 'att.hide': 'Hide', 'out.sending': 'Sending…', 'out.queued': 'Waiting for connection…', 'out.failed': 'Not sent', 'out.retry': 'Retry', 'out.delete': 'Delete',
   'you.prefix': 'You: ',
+  'picker.showOld': 'Show {n} retired', 'picker.hideOld': 'Hide {n} retired',
   'ago.now': 'now', 'ago.m': '{n}m', 'ago.h': '{n}h', 'ago.d': '{n}d',
   'media.title': 'Voice', 'media.artist': 'Agent', 'media.album': 'Zulip voice',
   // toasts and banners
   'toast.markedRead': 'Marked read', 'toast.tapListen': 'Tap to listen', 'toast.tapListenN': 'Tap to listen ({n} unread)', 'toast.end': 'End of messages',
-  'toast.noAgentMsgs': 'No agent messages here', 'toast.noEarlier': 'No earlier messages', 'toast.loadingAudio': 'Loading audio…', 'toast.waitConn': 'Waiting for the connection…', 'toast.heldInput': 'Not playing while you are giving input', 'toast.nothingNew': 'Nothing new to play here', 'urgent.banner': 'Urgent · {topic}: {text}', 'urgent.notify': 'Urgent: {topic}', 'urgent.say': 'Urgent message from {topic}.',
+  'toast.noAgentMsgs': 'No agent messages here', 'toast.noEarlier': 'No earlier messages', 'toast.loadingAudio': 'Loading audio…', 'toast.waitConn': 'Waiting for the connection…', 'toast.otherTabHas': 'Not listening here: another tab of this app speaks or listens. Press listen to take over.', 'toast.otherTab': 'Another tab of this app took over. Press play or listen to go on here.', 'toast.heldInput': 'Not playing while you are giving input', 'toast.nothingNew': 'Nothing new to play here', 'urgent.banner': 'Urgent · {topic}: {text}', 'urgent.notify': 'Urgent: {topic}', 'urgent.say': 'Urgent message from {topic}.',
   'toast.stillLoading': 'Still trying to load audio…', 'toast.nothingRead': 'Nothing to read',
   'banner.waitAudio': 'Waiting for audio ({error}). Retrying by itself…', 'banner.resume': 'Tap to resume audio',
   'toast.noOther': 'No other agent', 'toast.noUnreadElsewhere': 'No unread messages elsewhere: next agent in the list', 'toast.noPrev': 'No previous agent',
@@ -69,7 +70,7 @@ const en = {
   'dict.failedClips': p => `${p.n} dictation clip${p.n > 1 ? 's' : ''} not transcribed. Tap to retry`,
   // voice control
   'mode.standby': 'standby', 'mode.input': 'input', 'mode.command': 'command', 'mode.commandTitle': 'Command mode', 'mode.inputTitle': 'Input mode',
-  'mode.commandHint': 'Still listening. Say a command: next, back, pause, resume, switch to NAME. "{resume}" leaves, "{cancel}" cancels. Two equal low beats = still in command mode.',
+  'mode.commandHint': 'Still listening. Say a command: next, back, pause, resume, switch to NAME. "{resume}" runs it at once and leaves, "{cancel}" cancels. Two equal low beats = still in command mode.',
   'mode.inputHint': 'Still listening. What you say becomes your reply. "{resume}" sends, "{cancel}" cancels. A low rising beat = still listening.',
   'vc.off': 'off', 'vc.tap': 'tap', 'vc.listening': 'listening', 'vc.paused': 'paused', 'vc.suspended': 'paused: say the command word, then resume', 'vc.hearing': 'hearing you', 'vc.sayReply': 'say your reply', 'vc.dictating': 'dictating reply', 'vc.sending': 'sending', 'vc.command': 'command mode',
   'vc.on': 'Voice control on: say attention, then your reply, and finish with "tomato"', 'vc.offToast': 'Voice control off',
@@ -99,7 +100,7 @@ const zh = {
   'first-unread': '滚动到第一条未读消息',
   'net.off': '没有网络连接。恢复后消息和音频会自动继续。',
   'net.limited': p => `Zulip 正在限制此账号的请求频率；${p.s} 秒后恢复。`,
-  'conn.offline': '离线', 'offline.skip': '离线：需要服务器，未执行', 'conn.reconnecting': '重新连接中…',
+  'conn.offline': '离线', 'offline.queued': '没有连接：恢复后会自动发送', 'offline.skip': '离线：需要服务器，未执行', 'conn.reconnecting': '重新连接中…',
   'agent.choose': '选择智能体', 'agent.chooseAria': '选择智能体', 'agent.default': '智能体',
   'conn.aria': '连接与调试', settings: '设置',
   prev: '上一条消息', next: '下一条消息', play: '播放', pause: '暂停', 'find.aria': '切换智能体',
@@ -132,10 +133,11 @@ const zh = {
   'msg.switching': '正在切换到 {name}', 'msg.empty': '（空）', 'msg.items': p => `· ${p.n} 项`, 'msg.markRead': '标为已读',
   'att.tapShow': ' · 点按显示', 'att.hide': '隐藏', 'out.sending': '发送中…', 'out.queued': '等待连接…', 'out.failed': '未发送', 'out.retry': '重试', 'out.delete': '删除',
   'you.prefix': '你：',
+  'picker.showOld': '显示已停用的 {n} 个', 'picker.hideOld': '隐藏已停用的 {n} 个',
   'ago.now': '刚刚', 'ago.m': '{n}分钟', 'ago.h': '{n}小时', 'ago.d': '{n}天',
   'media.title': '语音', 'media.artist': '智能体', 'media.album': 'Zulip 语音',
   'toast.markedRead': '已标为已读', 'toast.tapListen': '点按开始收听', 'toast.tapListenN': '点按开始收听（{n} 条未读）', 'toast.end': '消息已读完',
-  'toast.noAgentMsgs': '这里没有智能体的消息', 'toast.noEarlier': '没有更早的消息', 'toast.loadingAudio': '正在加载音频…', 'toast.waitConn': '正在等待连接…', 'toast.heldInput': '你正在输入，暂不播放', 'toast.nothingNew': '这里没有新内容可播放', 'urgent.banner': '紧急 · {topic}：{text}', 'urgent.notify': '紧急：{topic}', 'urgent.say': '{topic} 发来紧急消息。',
+  'toast.noAgentMsgs': '这里没有智能体的消息', 'toast.noEarlier': '没有更早的消息', 'toast.loadingAudio': '正在加载音频…', 'toast.waitConn': '正在等待连接…', 'toast.otherTabHas': '这里没有聆听：本应用的另一个标签页正在播放或聆听。按聆听即可接管。', 'toast.otherTab': '本应用的另一个标签页已接管。要在这里继续，请按播放或聆听。', 'toast.heldInput': '你正在输入，暂不播放', 'toast.nothingNew': '这里没有新内容可播放', 'urgent.banner': '紧急 · {topic}：{text}', 'urgent.notify': '紧急：{topic}', 'urgent.say': '{topic} 发来紧急消息。',
   'toast.stillLoading': '仍在尝试加载音频…', 'toast.nothingRead': '没有可朗读的内容',
   'banner.waitAudio': '正在等待音频（{error}）。将自动重试…', 'banner.resume': '点按恢复音频',
   'toast.noOther': '没有其他智能体', 'toast.noUnreadElsewhere': '其他地方没有未读消息：切换到列表中的下一个智能体', 'toast.noPrev': '没有上一个智能体',
@@ -150,7 +152,7 @@ const zh = {
   'dict.voiceDown': '语音服务没有响应；听写可能失败', 'dict.slowMic': '麦克风启动较慢；请稍等片刻再说话', 'dict.starting': '正在启动麦克风…',
   'dict.failedClips': p => `${p.n} 段听写录音未能转写。点按重试`,
   'mode.standby': '待机', 'mode.input': '输入', 'mode.command': '命令', 'mode.commandTitle': '命令模式', 'mode.inputTitle': '输入模式',
-  'mode.commandHint': '仍在聆听。请说命令：下一个、上一个、暂停、继续、切换到 名字。"{resume}" 退出，"{cancel}" 取消。两声相同的低音 = 仍在命令模式。',
+  'mode.commandHint': '仍在聆听。请说命令：下一个、上一个、暂停、继续、切换到 名字。"{resume}" 立即执行并退出，"{cancel}" 取消。两声相同的低音 = 仍在命令模式。',
   'mode.inputHint': '仍在聆听。你说的内容会成为回复。"{resume}" 发送，"{cancel}" 取消。一声低而上升的提示音 = 仍在聆听。',
   'vc.off': '关闭', 'vc.tap': '点按', 'vc.listening': '聆听中', 'vc.paused': '已暂停', 'vc.suspended': '已暂停：说命令词，再说继续', 'vc.hearing': '正在听你说', 'vc.sayReply': '请说出回复', 'vc.dictating': '正在听写回复', 'vc.sending': '发送中', 'vc.command': '命令模式',
   'vc.on': '语音控制已开启：说 启动口令，然后说出回复，以 "发射完毕" 结束', 'vc.offToast': '语音控制已关闭',
