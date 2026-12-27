@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=3f1ac7d07b';
-import {createLatency} from './latency.mjs?v=3f1ac7d07b';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=3f1ac7d07b';
-import {useCore} from './text.mjs?v=3f1ac7d07b';
-import {createVoice} from './voice.mjs?v=3f1ac7d07b';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=3f1ac7d07b';
-import {createPlayer} from './player.mjs?v=3f1ac7d07b';
-import {createTurn} from './turn.mjs?v=3f1ac7d07b';
-import {createModel, parsed, itemsOf} from './model.mjs?v=3f1ac7d07b';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=3f1ac7d07b';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=3f1ac7d07b';
-import {store} from './store.mjs?v=3f1ac7d07b';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=3f1ac7d07b';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=3f1ac7d07b';
-import {createReads} from './reads.mjs?v=3f1ac7d07b';
-import {createVoiceControl} from './voicecontrol.mjs?v=3f1ac7d07b';
-import {createDictation} from './dictation.mjs?v=3f1ac7d07b';
-import {rankTopics} from './grammar.mjs?v=3f1ac7d07b';
-import {createRecent, netKind} from './recent.mjs?v=3f1ac7d07b';
-import {shouldReport, reportText} from './playwait.mjs?v=3f1ac7d07b';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=3f1ac7d07b';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=3f1ac7d07b';
+import {createLog} from './log.mjs?v=4939175aca';
+import {createLatency} from './latency.mjs?v=4939175aca';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=4939175aca';
+import {useCore} from './text.mjs?v=4939175aca';
+import {createVoice} from './voice.mjs?v=4939175aca';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=4939175aca';
+import {createPlayer} from './player.mjs?v=4939175aca';
+import {createTurn} from './turn.mjs?v=4939175aca';
+import {createModel, parsed, itemsOf} from './model.mjs?v=4939175aca';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=4939175aca';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=4939175aca';
+import {store} from './store.mjs?v=4939175aca';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=4939175aca';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=4939175aca';
+import {createReads} from './reads.mjs?v=4939175aca';
+import {createVoiceControl} from './voicecontrol.mjs?v=4939175aca';
+import {createDictation} from './dictation.mjs?v=4939175aca';
+import {rankTopics} from './grammar.mjs?v=4939175aca';
+import {createRecent, netKind} from './recent.mjs?v=4939175aca';
+import {shouldReport, reportText} from './playwait.mjs?v=4939175aca';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=4939175aca';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=4939175aca';
 
-const BUILD = 'v2.0-3f1ac7d07b';
+const BUILD = 'v2.0-4939175aca';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -552,8 +552,8 @@ function tellHeld() {
   heldSwitch = null;
   const what = policy.afterSwitch({blocked: vctl.holdsReading() || dictation.active(), resume: !!navCut(), unread});
   log('audio', `switched to ${current}, autoplay off: ${what}`);
-  if (what === 'quiet' || !vctl.enabled()) return;   // who taps threads with autoplay off and without voice control expects no sound
-  vctl.cue(what === 'held' ? 'autoplay_held' : 'nothing');
+  if (what === 'quiet') return;
+  if (vctl.enabled()) vctl.cue(what === 'held' ? 'autoplay_held' : 'nothing');
   toast(t(what === 'held' ? 'toast.autoplayHeld' : 'toast.nothingNew'));
 }
 function maybeAutoplay(asked = false) {
@@ -909,7 +909,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
 }
 
 const vctl = createVoiceControl({
-  reportLoading: () => reportLoading(player.position().status), showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, setAutoplay, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
+  reportLoading: () => reportLoading(player.position().status), showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   turn, current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
   sendLate: (text, items, topic) => enqueue(newLocal(text, items, topic)),   // not `sendLocal`: photos chosen since wait for the next reply
 });
@@ -1061,7 +1061,7 @@ async function checkLocal(l) {
 function renderRate() { $('rate').textContent = rate.toFixed(1) + '×'; $('slower').disabled = rate <= 0.5; $('faster').disabled = rate >= 3; $('set-rate').value = rate; $('set-rate-text').textContent = rate.toFixed(1) + '×'; }
 function setRate(value) { rate = Math.round(Math.min(3, Math.max(0.5, value)) * 10) / 10; player.setRate(rate); store.set('voice2-rate', rate); renderRate(); }
 function renderAuto() { $('auto').setAttribute('aria-pressed', String(autoplay)); $('set-auto').checked = autoplay; }
-/** `by`: button, settings, key or voice. An accidental tap was noticed only as silence (2026-12-27), so a change is logged and, in voice control, said. */
+/** `by`: button, settings or key. An accidental tap was noticed only as silence (2026-12-27), so a change is logged and, in voice control, said. */
 function setAutoplay(value, by) {
   autoplay = value; heldSwitch = null; store.set('voice2-autoplay', value); vctl.autoplayChanged();
   log('app', `autoplay ${value ? 'on' : 'off'} (${by})`); toast(t(value ? 'toast.autoplayOn' : 'toast.autoplayOff'));
@@ -1178,8 +1178,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=3f1ac7d07b'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=3f1ac7d07b'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=4939175aca'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=4939175aca'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

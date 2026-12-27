@@ -21,7 +21,7 @@ function parse(out) {
       switch (f[0]) {
         case 'sound': return {kind: 'sound', id: Number(f[1]), earcon: f[2] === 'earcon' ? f[3] : null, say: f[2] === 'say' ? prompt(f[3]) : null, announce: f[2] === 'announce' ? f[3] : null, waiting: f[2] === 'waiting', urgent: f[2] === 'urgent' ? {topic: f[3], speak: f[4] === '1'} : null};
         case 'send': return {kind: 'send', text: f[1], thread: f[2] ?? ''};   // the thread the reply goes to (empty: the one shown)
-        case 'draft': case 'heard': case 'switch': case 'switch_next': case 'autoplay': case 'log': return {kind: f[0], text: f[1]};
+        case 'draft': case 'heard': case 'switch': case 'switch_next': case 'log': return {kind: f[0], text: f[1]};
         case 'navigate': return {kind: 'navigate', nav: {dir: Number(f[1]), count: Number(f[2]), whole: f[3] === '1', unread: f[4] === '1', restart: f[5] === '1', end: f[6] === '1'}};
         case 'warm': return {kind: 'warm', names: f.slice(1)};
         case 'send_late': return {kind: 'send_late', thread: f[1], text: f[2] ?? '', utts: f.slice(3).map(Number)};   // speech of a reply sent by hand, for the thread that reply went to
