@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=6a73299641';
-import {createLatency} from './latency.mjs?v=6a73299641';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=6a73299641';
-import {useCore} from './text.mjs?v=6a73299641';
-import {createVoice} from './voice.mjs?v=6a73299641';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=6a73299641';
-import {createPlayer} from './player.mjs?v=6a73299641';
-import {createTurn} from './turn.mjs?v=6a73299641';
-import {createModel, parsed, itemsOf} from './model.mjs?v=6a73299641';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=6a73299641';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=6a73299641';
-import {store} from './store.mjs?v=6a73299641';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=6a73299641';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=6a73299641';
-import {createReads} from './reads.mjs?v=6a73299641';
-import {createVoiceControl} from './voicecontrol.mjs?v=6a73299641';
-import {createDictation} from './dictation.mjs?v=6a73299641';
-import {rankTopics} from './grammar.mjs?v=6a73299641';
-import {createRecent, netKind} from './recent.mjs?v=6a73299641';
-import {shouldReport, reportText} from './playwait.mjs?v=6a73299641';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=6a73299641';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=6a73299641';
+import {createLog} from './log.mjs?v=fd23688533';
+import {createLatency} from './latency.mjs?v=fd23688533';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=fd23688533';
+import {useCore} from './text.mjs?v=fd23688533';
+import {createVoice} from './voice.mjs?v=fd23688533';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=fd23688533';
+import {createPlayer} from './player.mjs?v=fd23688533';
+import {createTurn} from './turn.mjs?v=fd23688533';
+import {createModel, parsed, itemsOf} from './model.mjs?v=fd23688533';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=fd23688533';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=fd23688533';
+import {store} from './store.mjs?v=fd23688533';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=fd23688533';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=fd23688533';
+import {createReads} from './reads.mjs?v=fd23688533';
+import {createVoiceControl} from './voicecontrol.mjs?v=fd23688533';
+import {createDictation} from './dictation.mjs?v=fd23688533';
+import {rankTopics} from './grammar.mjs?v=fd23688533';
+import {createRecent, netKind} from './recent.mjs?v=fd23688533';
+import {shouldReport, reportText} from './playwait.mjs?v=fd23688533';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=fd23688533';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=fd23688533';
 
-const BUILD = 'v2.0-6a73299641';
+const BUILD = 'v2.0-fd23688533';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -52,7 +52,7 @@ cfg = await completeAccount(cfg, zulip, store);
 
 const model = createModel(cfg);
 let lastDelayToastMs = 0;
-const voice = createVoice({zulip, cfg, log, onPosted: () => events.posted(), onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
+const voice = createVoice({zulip, cfg, log, onPosted: () => events.posted(), onPostFailed: atMs => events.postFailed(atMs), onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
 let current = store.get('voice2-topic', null);
 let autoplay = store.get('voice2-autoplay', true);
 // 🧑 "When the screen is wide enough ... agent selection panel to the left side ... able to be hidden": wide screens dock the picker as a sidebar (non-modal dialog); the choice is per device
@@ -733,6 +733,7 @@ function switchTopic(topic, confirmed = false) {
   lat.finish('switch', 'switched');
   if (topic === current) { closePicker(); return; }
   player.stop();
+  tap.step(TAP.hold, {on: false});   // a pause belongs to the thread left, as in the core (`ThreadChanged` clears `user_held`) and Neovim: else the core's Play is refused here over and over (🧑 2026-12-27 "It did not play anything after switching next")
   clearTimeout(skipTimer); skipTarget = null; clearTimeout(maybeAutoplay.t); clearTimeout(resumeAfterPause.t); navEv('H');   // nothing scheduled for the thread left starts later; the core keeps where it stopped
   nowMsgId = null; directives.switched(); hideBanner();
   vctl.leavingThread?.();   // an open voice reply's text is not left in this thread's saved draft (the core draws it where the reply goes)
@@ -1154,8 +1155,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=6a73299641'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=6a73299641'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=fd23688533'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=fd23688533'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

@@ -1,7 +1,7 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=6a73299641';
-import {createGate} from './gate.mjs?v=6a73299641';
+import {t} from './i18n.mjs?v=fd23688533';
+import {createGate} from './gate.mjs?v=fd23688533';
 export const PAGE_CALLS_PER_MIN = 100;   // 🧑 "never hit rate limit whatsoever": the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -77,7 +77,7 @@ export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(.
 const compiled = {};
 const compile = url => WebAssembly.compileStreaming(fetch(url)).catch(e => { delete compiled[url.href]; throw e; });
 /** Loads the Rust core (`../core`, built to WASM by build.mjs); one instance per connection. */
-export async function loadCore(url = new URL('./voice_core.wasm?v=6a73299641', import.meta.url)) {
+export async function loadCore(url = new URL('./voice_core.wasm?v=fd23688533', import.meta.url)) {
   if (url.protocol === 'file:') {   // Node (unit tests): the cargo output that build.mjs makes
     const {readFile} = await import('node:fs/promises');
     return (await WebAssembly.instantiate(await readFile(new URL('../core/target/wasm32-unknown-unknown/release/voice_core.wasm', import.meta.url)))).instance.exports;
@@ -149,6 +149,10 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     const poll = pollStartMs;
     if (poll) setTimeout(() => { if (running && pollStartMs === poll) kick(`no event for ${ECHO_MS / 1000}s after a post: the poll is dead`); }, ECHO_MS);
   }
+  /** A post begun at `atMs` failed on the network: a poll open since before it probably died with it (web log 2026-12-26 23:28: ready-made speech unseen for 9 s more). A living poll loses nothing by asking again. */
+  function postFailed(atMs) {
+    if (running && pollStartMs && pollStartMs <= atMs) kick('a post failed on the network: the poll may be dead');
+  }
   function kick(reason) {
     log('conn', `kick: ${reason}`);
     feed(1);
@@ -173,6 +177,7 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     stop() { running = false; clearTimeout(timer); abort?.abort(); },
     kick,
     posted,
+    postFailed,
     info,
     queueId: () => core.conn_has_queue(h) ? queueId : null,
     sleepMs,
