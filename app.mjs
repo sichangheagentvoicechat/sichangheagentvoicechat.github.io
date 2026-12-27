@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=79a2a86e05';
-import {createLatency} from './latency.mjs?v=79a2a86e05';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=79a2a86e05';
-import {useCore} from './text.mjs?v=79a2a86e05';
-import {createVoice} from './voice.mjs?v=79a2a86e05';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=79a2a86e05';
-import {createPlayer} from './player.mjs?v=79a2a86e05';
-import {createTurn} from './turn.mjs?v=79a2a86e05';
-import {createModel, parsed, itemsOf} from './model.mjs?v=79a2a86e05';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=79a2a86e05';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=79a2a86e05';
-import {store} from './store.mjs?v=79a2a86e05';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=79a2a86e05';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=79a2a86e05';
-import {createReads} from './reads.mjs?v=79a2a86e05';
-import {createVoiceControl} from './voicecontrol.mjs?v=79a2a86e05';
-import {createDictation} from './dictation.mjs?v=79a2a86e05';
-import {rankTopics} from './grammar.mjs?v=79a2a86e05';
-import {createRecent, netKind} from './recent.mjs?v=79a2a86e05';
-import {shouldReport, reportText} from './playwait.mjs?v=79a2a86e05';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=79a2a86e05';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=79a2a86e05';
+import {createLog} from './log.mjs?v=4939175aca';
+import {createLatency} from './latency.mjs?v=4939175aca';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=4939175aca';
+import {useCore} from './text.mjs?v=4939175aca';
+import {createVoice} from './voice.mjs?v=4939175aca';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=4939175aca';
+import {createPlayer} from './player.mjs?v=4939175aca';
+import {createTurn} from './turn.mjs?v=4939175aca';
+import {createModel, parsed, itemsOf} from './model.mjs?v=4939175aca';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=4939175aca';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=4939175aca';
+import {store} from './store.mjs?v=4939175aca';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=4939175aca';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=4939175aca';
+import {createReads} from './reads.mjs?v=4939175aca';
+import {createVoiceControl} from './voicecontrol.mjs?v=4939175aca';
+import {createDictation} from './dictation.mjs?v=4939175aca';
+import {rankTopics} from './grammar.mjs?v=4939175aca';
+import {createRecent, netKind} from './recent.mjs?v=4939175aca';
+import {shouldReport, reportText} from './playwait.mjs?v=4939175aca';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=4939175aca';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=4939175aca';
 
-const BUILD = 'v2.0-79a2a86e05';
+const BUILD = 'v2.0-4939175aca';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -544,7 +544,20 @@ const OTHER_TAB_RETRY_MS = 3000;
 function pausedAcrossSwap() {
   return !!(tap.hold() && player.position().status === 'idle' && navCut());
 }
+/** 🧑 2026-12-27 "After switching to an agent, it just was silent": with autoplay off a switch says why nothing plays, or that nothing is new (the core's rule, `app.rs` `after_switch`). */
+function tellHeld() {
+  if (heldSwitch !== current || autoplay) return;
+  const unread = model.unreadAgentMessages(current).length > 0;
+  if (!unread && !model.isLoaded(current)) return;   // asked again when the history is there
+  heldSwitch = null;
+  const what = policy.afterSwitch({blocked: vctl.holdsReading() || dictation.active(), resume: !!navCut(), unread});
+  log('audio', `switched to ${current}, autoplay off: ${what}`);
+  if (what === 'quiet') return;
+  if (vctl.enabled()) vctl.cue(what === 'held' ? 'autoplay_held' : 'nothing');
+  toast(t(what === 'held' ? 'toast.autoplayHeld' : 'toast.nothingNew'));
+}
 function maybeAutoplay(asked = false) {
+  if (!asked) tellHeld();
   const ctx = gateCtx();
   if (asked) ctx.autoplay = true;
   const gate = policy.autoplayGate(ctx);   // the core decides (`app.rs`): never over a chime, a replacement, speech or a swap-held pause
@@ -715,6 +728,7 @@ function switchBack() {
 }
 
 let lastSwitchMs = 0;
+let heldSwitch = null;   // the same with autoplay off, until the human is told why nothing plays
 let switchedTo = null;   // the thread just switched to, until autoplay says whether anything plays there
 function switchTopic(topic, confirmed = false) {
   if (topic === urgentTopic) hideUrgent();
@@ -729,7 +743,7 @@ function switchTopic(topic, confirmed = false) {
       log('app', `urgent thread ${topic}: redirected to ${real}`);
       topic = real;
     } }
-  switchedTo = autoplay ? topic : null;
+  switchedTo = autoplay ? topic : null; heldSwitch = autoplay || topic === current ? null : topic;
   lastSwitchMs = Date.now();
   setFollow(true);
   lat.begin('switchfeed', 'switch-render');
@@ -1047,7 +1061,13 @@ async function checkLocal(l) {
 function renderRate() { $('rate').textContent = rate.toFixed(1) + '×'; $('slower').disabled = rate <= 0.5; $('faster').disabled = rate >= 3; $('set-rate').value = rate; $('set-rate-text').textContent = rate.toFixed(1) + '×'; }
 function setRate(value) { rate = Math.round(Math.min(3, Math.max(0.5, value)) * 10) / 10; player.setRate(rate); store.set('voice2-rate', rate); renderRate(); }
 function renderAuto() { $('auto').setAttribute('aria-pressed', String(autoplay)); $('set-auto').checked = autoplay; }
-function setAutoplay(value) { autoplay = value; store.set('voice2-autoplay', value); vctl.autoplayChanged(); renderAuto(); if (value) maybeAutoplay(); else if (player.position().status === 'idle') hideBanner(); }
+/** `by`: button, settings or key. An accidental tap was noticed only as silence (2026-12-27), so a change is logged and, in voice control, said. */
+function setAutoplay(value, by) {
+  autoplay = value; heldSwitch = null; store.set('voice2-autoplay', value); vctl.autoplayChanged();
+  log('app', `autoplay ${value ? 'on' : 'off'} (${by})`); toast(t(value ? 'toast.autoplayOn' : 'toast.autoplayOff'));
+  if (vctl.enabled()) vctl.cue(value ? 'autoplay_on' : 'autoplay_off');
+  renderAuto(); if (value) maybeAutoplay(); else if (player.position().status === 'idle') hideBanner();
+}
 
 let lastScroll = 0, scrolledAway = false;
 feed.addEventListener('scroll', () => {
@@ -1128,10 +1148,10 @@ for (const [id, direction] of [['prev', -1], ['next', 1]]) {
 $('first-unread').onclick = showFirstUnread;
 $('slower').onclick = () => setRate(rate - 0.1);
 $('faster').onclick = () => setRate(rate + 0.1);
-$('auto').onclick = () => setAutoplay(!autoplay);
+$('auto').onclick = () => setAutoplay(!autoplay, 'button');
 $('set-hide-att').checked = hideAllAttachments.on;
 $('set-hide-att').onchange = e => { hideAllAttachments.on = e.target.checked; if (e.target.checked) try { localStorage.removeItem('voice2-att-expanded'); } catch { /* ignore */ } store.set('voice2-hide-att', e.target.checked ? '1' : '0'); try { localStorage.setItem('voice2-hide-att', e.target.checked ? '1' : '0'); } catch { /* ignore */ } renderFeed(); };
-$('set-auto').onchange = e => setAutoplay(e.target.checked);
+$('set-auto').onchange = e => setAutoplay(e.target.checked, 'settings');
 // ---- language: the interface, spoken prompts and speech hints follow it; the voice keywords stay English ----
 $('set-lang').value = getLang();
 $('set-lang').onchange = e => setLang(e.target.value);
@@ -1158,8 +1178,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=79a2a86e05'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=79a2a86e05'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=4939175aca'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=4939175aca'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1393,7 +1413,7 @@ addEventListener('keydown', e => {
     ArrowLeft: () => jump(-1), ArrowRight: () => jump(1),
     'Shift+ArrowLeft': () => jump(-1, true), 'Shift+ArrowRight': () => jump(1, true),
     '[': () => setRate(rate - 0.1), ']': () => setRate(rate + 0.1),
-    a: () => setAutoplay(!autoplay),
+    a: () => setAutoplay(!autoplay, 'key'),
     m: () => $('mic').click(),
     i: () => draftEl.focus(),
     '/': () => $('find').click(),

@@ -247,6 +247,8 @@ export const appPolicy = core => {
     },
     /** A new agent message in the thread shown (`app_arrival`): 'nothing' | 'heard' | 'later' | 'banner' | 'append' | 'start'. */
     arrival: c => ARRIVAL[core.app_arrival(ARRIVAL_BITS.reduce((b, k, i) => b | (c[k] ? 1 << i : 0), 0))],
+    /** What follows a switch (`app_after_switch`), asked with autoplay off: 'held' (something would play) | 'nothingHeld' | 'quiet' (a reply is open). */
+    afterSwitch: ({blocked, resume, unread}) => ['quiet', '', '', '', 'held', 'nothingHeld'][core.app_after_switch((blocked ? 2 : 0) | (resume ? 4 : 0) | (unread ? 8 : 0))],
     /** A start-word clip with or without an on-device keyword: 'upload' | 'check' | 'drop' (`app_start_clip`). */
     startClip: ({noHit, waiting, emptyGrace, peak = 0}, speechMs, checksLastMin) => ['upload', 'check', 'drop'][core.app_start_clip((noHit ? 1 : 0) | (waiting ? 2 : 0) | (emptyGrace ? 4 : 0), speechMs, checksLastMin, peak)],
     sendNow: (hasContent, wasPlaying) => THEN[core.dict_send_now(hasContent ? 1 : 0, wasPlaying ? 1 : 0)],

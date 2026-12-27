@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=79a2a86e05';
-import {pace as createPace} from './vcore.mjs?v=79a2a86e05';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=79a2a86e05';
+import {speechLang} from './i18n.mjs?v=4939175aca';
+import {pace as createPace} from './vcore.mjs?v=4939175aca';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=4939175aca';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -47,6 +47,17 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   // started the reading paused and it stayed paused). It goes on as soon as the line is free; a pause the human or the core asked for (`PAUSE`) is never undone here.
   let gateHeld = false;
   function releaseGateHold() { if (gateHeld && status === 'paused' && mayPlay() && !saying) { log('audio', 'hold over: resuming'); feed(RESUME); } }
+  /** Logs what still runs while `el` stands still (`what`), measured over 0.5 s: only this element, every element, or the page's whole sound.
+   * iPhone log 2026-12-27 20:02, page hidden: a prompt stayed at 0.0 s and a clip took 10 s to `canplay`, both with their files there; the log could not tell which. */
+  function logStall(what, el) {
+    const ctx = kept.mic?.ctx, others = [audio.say, audio.ear, audio.ambient, ...audio.slotEls].filter(e => e !== el && !e.paused);
+    const at = () => [performance.now() / 1000, el.currentTime, ctx?.currentTime ?? 0, ...others.map(e => e.currentTime)], before = at();
+    setTimeout(() => {
+      const [real, own, mic, ...rest] = at().map((t, i) => (t - before[i]).toFixed(2));
+      log('audio', `stalled: ${what}: page ${document.visibilityState}, ready=${el.readyState} network=${el.networkState} paused=${el.paused}; in ${real}s it moved ${own}s, `
+        + `microphone clock ${ctx ? `${ctx.state} ${mic}s` : 'none'}, other sounds ${others.map((e, i) => `${e === audio.ambient ? 'waiting ' : ''}${rest[i]}s`).join(' ') || 'none'}`);
+    }, 500);
+  }
   const playingOn = new Map();   // element -> ends the sound now on it
   /** Plays `url` on `el`; resolves when it ends, is paused (cancel), fails, or overruns `ms` by 1.5 s. */
   const playToEnd = (el, url, ms, job) => new Promise(done => {
@@ -56,6 +67,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     // 🧑 2026-12-27 "it suddenly played all of them simultaneously after unlocking the screen": an element whose sound the phone froze while locked was given up on but never stopped, so it could sound at the unlock over everything else
     const t = setTimeout(fin, ms + 1500, 'overrun');
     playingOn.set(el, fin); job.stop = fin;
+    setTimeout(() => { if (playingOn.get(el) === fin && !el.currentTime) logStall(`sound of ${Math.round(ms)}ms not begun after 1 s`, el); }, 1000);
     // events come late: one of the sound before this on the element finds it playing, and is not this sound's end
     el.src = url; el.onended = el.onerror = el.onpause = e => {
       // now and then the browser itself pauses a sound as it starts (Chromium, 1 in 240 right after the first tap's silent clip): it goes on, once. A stop of ours ends the job first and never comes here
@@ -110,8 +122,9 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       wait.mark('tts-joined', `${first.msgId}:${first.idx}`);
       return orPrepared(first, firstDone(covering(first)));
     }
-    const run = [];   // the chunks of this message that follow and have no audio yet
-    for (let j = i; j < list.length && list[j].msgId === first.msgId && list[j].idx === first.idx + run.length && !bundleOf(list[j]); j++) run.push(list[j]);
+    // the chunks of this message that follow and have no audio yet, up to one being made: those behind it were asked for again (relay, 2026-12-27 20:46: 5 texts asked for twice in one second)
+    const run = [];
+    for (let j = i; j < list.length && list[j].msgId === first.msgId && list[j].idx === first.idx + run.length && !bundleOf(list[j]) && !(run.length && covering(list[j]).length); j++) run.push(list[j]);
     const group = run.slice(0, pace.batch(run.map(g => g.text.length), budgetTight() ? 1 : 0));   // 🧑 "you should dynamically adjust. And. Produce larger pieces as suitable": the core sizes the batch; 🧑 log 2026-12-05 "it gets stuck when playing ... for a particular thread": a batch stops at about 10 s of rendering
     // 🧑 2026-12-19 "Sometimes the web app takes forever to. Play a play playback." (wait 651421901:0: tts-back +24699ms for 4 chunks in one request, work=24127): the relay renders a
     // request's chunks one after another and answers once, so the first sound waited for the whole batch. The chunk the human waits for now goes alone, the rest right behind it in a
@@ -237,8 +250,9 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     slot.el.load();
     return new Promise(resolve => {
       // `ok`: true, false (failed) or 'timeout' (only too slow: the audio is kept)
-      const done = ok => { if (ok !== true && slot.loadingUrl === url) slot.loadingUrl = null; slot.el.removeEventListener('canplay', onOk); slot.el.removeEventListener('error', onErr); clearTimeout(timer); resolve(ok); };
+      const done = ok => { if (ok !== true && slot.loadingUrl === url) slot.loadingUrl = null; slot.el.removeEventListener('canplay', onOk); slot.el.removeEventListener('error', onErr); clearTimeout(timer); clearTimeout(slow); resolve(ok); };
       const onOk = () => done(true), onErr = () => { log('audio', `load error code=${slot.el.error?.code} msg=${slot.el.error?.message} src=${String(url).slice(-40)}`); done(false); };
+      const slow = setTimeout(() => logStall('clip not playable after 2.5 s', slot.el), 2500);
       const timer = setTimeout(() => done('timeout'), Math.max(0, timeoutMs));
       slot.el.addEventListener('canplay', onOk); slot.el.addEventListener('error', onErr);
       if (slot.el.readyState >= 3) done(true);

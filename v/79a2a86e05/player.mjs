@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=59b31c30b4';
-import {pace as createPace} from './vcore.mjs?v=59b31c30b4';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=59b31c30b4';
+import {speechLang} from './i18n.mjs?v=79a2a86e05';
+import {pace as createPace} from './vcore.mjs?v=79a2a86e05';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=79a2a86e05';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -50,13 +50,20 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   const playingOn = new Map();   // element -> ends the sound now on it
   /** Plays `url` on `el`; resolves when it ends, is paused (cancel), fails, or overruns `ms` by 1.5 s. */
   const playToEnd = (el, url, ms, job) => new Promise(done => {
-    playingOn.get(el)?.();   // a sound still on the element is over
-    const fin = () => { if (playingOn.get(el) === fin) { playingOn.delete(el); el.onended = el.onerror = el.onpause = null; } clearTimeout(t); done(); };
-    const t = setTimeout(fin, ms + 1500);
+    playingOn.get(el)?.('replaced');   // a sound still on the element is over
+    const began = performance.now(); let again = false;
+    const fin = why => { const at = performance.now() - began; if (playingOn.get(el) === fin && at < ms / 2) log('audio', `sound of ${Math.round(ms)}ms over after ${Math.round(at)}ms: ${why ?? 'stopped'}`); if (playingOn.get(el) === fin) { playingOn.delete(el); el.onended = el.onerror = el.onpause = null; if (why === 'overrun') { log('audio', `sound of ${Math.round(ms)}ms not over after ${Math.round(at)}ms (at ${el.currentTime.toFixed(1)}s): stopped`); el.pause(); } } clearTimeout(t); done(); };
+    // 🧑 2026-12-27 "it suddenly played all of them simultaneously after unlocking the screen": an element whose sound the phone froze while locked was given up on but never stopped, so it could sound at the unlock over everything else
+    const t = setTimeout(fin, ms + 1500, 'overrun');
     playingOn.set(el, fin); job.stop = fin;
     // events come late: one of the sound before this on the element finds it playing, and is not this sound's end
-    el.src = url; el.onended = el.onerror = el.onpause = () => { if (el.ended || el.paused || el.error) fin(); };
-    el.play().catch(fin); job.start(ms);
+    el.src = url; el.onended = el.onerror = el.onpause = e => {
+      // now and then the browser itself pauses a sound as it starts (Chromium, 1 in 240 right after the first tap's silent clip): it goes on, once. A stop of ours ends the job first and never comes here
+      if (e.type === 'pause' && el.paused && !el.ended && !el.error && !again && performance.now() - began < 300) { again = true; log('audio', 'a sound was paused by the browser as it started: goes on'); el.play().catch(e => fin(`play refused: ${e.name}: ${e.message}`)); return; }
+      if (el.ended && playingOn.get(el) === fin) log('audio', `sound of ${Math.round(ms)}ms heard to its end after ${Math.round(performance.now() - began)}ms`);   // the core's "sound ended" is only a timer: this one is the element's
+      if (el.ended || el.paused || el.error) fin(`${e.type} event, ${el.error ? 'error ' + el.error.code : el.ended ? 'ended' : 'paused'}`);
+    };
+    el.play().catch(e => fin(`play refused: ${e.name}: ${e.message}`)); job.start(ms);
   });
   const sayEl = audio.say, earEl = audio.ear, ambientEl = Object.assign(audio.ambient, {loop: true, volume: 0});   // the waiting sound (generated locally on first use)
   let ambientUrl = '', ambientSpans = [], ambientOn = false, ambientPlaying = false, ambientJob = null;
@@ -101,7 +108,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     if (source === 'service' || source === 'local' || list !== items) return null;
     if (source === 'join') {   // prefetching the next chunks must not post a request of its own: the batch in flight covers them
       wait.mark('tts-joined', `${first.msgId}:${first.idx}`);
-      return firstDone(covering(first));
+      return orPrepared(first, firstDone(covering(first)));
     }
     const run = [];   // the chunks of this message that follow and have no audio yet
     for (let j = i; j < list.length && list[j].msgId === first.msgId && list[j].idx === first.idx + run.length && !bundleOf(list[j]); j++) run.push(list[j]);
@@ -114,8 +121,17 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     // 🧑 2026-12-22 after "next message" the loading sound played ~16 s: the two POSTs raced, the look-ahead reached the relay first and was rendered whole before the
     // chunk waited for (relay queued=15538ms). Look-ahead (the second part, or anything asked for while the reading plays) is marked so: the relay renders it after.
     const sent = parts.map((g, i) => sendBatch(g, i > 0 || status === 'playing'));
-    return sent[0];
+    return orPrepared(first, sent[0]);
   }
+  /** `made` (a request's outcome), or null as soon as the service's own prepared audio for `it` arrives.
+   * Web log 2026-12-26 23:28: that audio was ready 4 s after the wait began, but only the page's own request, delayed by the network, ended the wait (24 s). */
+  const orPrepared = (it, made) => new Promise((res, rej) => {
+    const off = voice.onPrepared?.(() => {
+      if (sourceOf(it).source !== 'service') return;
+      off(); log('audio', `chunk ${it.msgId}:${it.idx}: prepared speech arrived first`); res(null);
+    });
+    made.then(res, rej).finally(() => off?.());
+  });
   const covering = it => batches.filter(b => b.msgId === it.msgId && it.idx >= b.from && it.idx <= b.to);
   /** Resolves null as soon as one of the requests `list` has its audio, else the last failure. */
   const firstDone = list => new Promise(res => { let left = list.length; for (const b of list) b.done.then(r => { if (!r || !--left) res(r); }); });
@@ -403,7 +419,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     },
     isUnlocked: () => unlocked,
     /** An app swap: silences this player's elements (they stay in `kept`) without telling the core or the app. */
-    detach() { sayGen++; ambientJob?.stop?.(); ambientJob = null; ambientPlaying = false; ambientEl.onplay = null; for (const el of [...slots.map(s => s.el), sayEl, earEl, ambientEl]) el.pause(); ambientOn = false; if (ambientSpans.length) ambientSpans.at(-1)[1] = Math.min(ambientSpans.at(-1)[1], Date.now()); },
+    detach() { sayGen++; for (const over of [...playingOn.values()]) over('swapped'); ambientJob?.stop?.(); ambientJob = null; ambientPlaying = false; ambientEl.onplay = null; for (const el of [...slots.map(s => s.el), sayEl, earEl, ambientEl]) el.pause(); ambientOn = false; if (ambientSpans.length) ambientSpans.at(-1)[1] = Math.min(ambientSpans.at(-1)[1], Date.now()); },
     /** The waiting sound: a quiet phone ringback, made locally, played through the audio actor; `ambient(true)` starts it at once (after any sound playing), `ambient(false)` stops it at once. */
     ambient(on) {
       if (on === ambientOn) return;
@@ -450,7 +466,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         const job = {speech: false, play: () => new Promise(done => {
           const buf = ac.createBuffer(1, pcm.length, hz), ch = buf.getChannelData(0); for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
           const src = ac.createBufferSource(); src.buffer = buf; src.connect(ac.destination);
-          const t = setTimeout(done, ms + 300); src.onended = () => { clearTimeout(t); done(); };
+          const t = setTimeout(() => { try { src.stop(); } catch { /* ended */ } done(); }, ms + 300); src.onended = () => { clearTimeout(t); done(); };
           src.start(); job.start(ms); job.stop = () => { try { src.stop(); } catch { /* ended */ } };
         })};
         enqueue(job); return;
@@ -461,7 +477,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     },
     /** Speaks `text` (a short prompt) on its own element, without touching the queue. Resolves with the spoken duration in ms (0 on failure). */
     stopSay() { sayGen++; for (const job of [...jobs.values()]) job.stop?.(); sayEl.pause(); earEl.pause(); try { globalThis.speechSynthesis?.cancel(); } catch { /* ignore */ } },
-    async say(text) {
+    /** `onMade`: told once when its speech is there, also when the prompt was stopped meanwhile (it is then kept for the next time). */
+    async say(text, onMade = () => {}) {
       const myGen = ++sayGen;
       const spoken = text.replace(/[_-]/g, ' ');
       const local = () => {   // no connection: the phone's own voice, so prompts and confirmations are never silent
@@ -477,7 +494,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         u = await voice.clipUrl(r.clip, URL_FRESH_MS);
       } finally { making--; }
       if (!u.ok) return local();
-      if (myGen !== sayGen) return 0;   // cancelled while it was being made
+      if (myGen !== sayGen) { sayCache.set(spoken, r.clip); onMade(); return 0; }   // cancelled while it was being made
+      onMade();
       const job = {speech: true, play: () => playToEnd(sayEl, u.url, (r.clip.durationMs ?? 2000) / Math.max(0.5, sayEl.playbackRate || 1), job)};
       return enqueue(job);   // resolves when it starts playing (0 if cancelled first)
     },
