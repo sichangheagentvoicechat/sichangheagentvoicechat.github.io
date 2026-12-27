@@ -1,7 +1,7 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=fd23688533';
-import {createGate} from './gate.mjs?v=fd23688533';
+import {t} from './i18n.mjs?v=9bf51bf0a2';
+import {createGate} from './gate.mjs?v=9bf51bf0a2';
 export const PAGE_CALLS_PER_MIN = 100;   // 🧑 "never hit rate limit whatsoever": the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -77,7 +77,7 @@ export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(.
 const compiled = {};
 const compile = url => WebAssembly.compileStreaming(fetch(url)).catch(e => { delete compiled[url.href]; throw e; });
 /** Loads the Rust core (`../core`, built to WASM by build.mjs); one instance per connection. */
-export async function loadCore(url = new URL('./voice_core.wasm?v=fd23688533', import.meta.url)) {
+export async function loadCore(url = new URL('./voice_core.wasm?v=9bf51bf0a2', import.meta.url)) {
   if (url.protocol === 'file:') {   // Node (unit tests): the cargo output that build.mjs makes
     const {readFile} = await import('node:fs/promises');
     return (await WebAssembly.instantiate(await readFile(new URL('../core/target/wasm32-unknown-unknown/release/voice_core.wasm', import.meta.url)))).instance.exports;
@@ -90,11 +90,12 @@ export async function loadCore(url = new URL('./voice_core.wasm?v=fd23688533', i
  * `kick(reason)` restarts the poll right away (page resumed, network back); a timer also kicks after a frozen page.
  * `onInit(state, isResync)` runs after each registration; `onEvent(event)` per event; `onState(info)` on connection changes.
  */
-export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onState}) {
+export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onState, onEarly = () => false}) {
   const STATES = ['connecting', 'live', 'retrying', 'offline'];
   const h = core.conn_new();
-  let queueId = null, registered = null, abort = null, timer = null, initing = false, state = 'connecting', lastOkMs = 0, running = false, pollStartMs = 0;
-  const info = () => ({state, failures: core.conn_failures(h), queueId: core.conn_has_queue(h) ? queueId : null, lastOkAgoMs: lastOkMs ? Date.now() - lastOkMs : null, pollAgeMs: pollStartMs ? Date.now() - pollStartMs : null});
+  let queueId = null, registered = null, abort = null, timer = null, state = 'connecting', lastOkMs = 0, running = false, pollStartMs = 0;
+  /** `loading`: the state behind the queue is still being loaded (`live` says only that events come). */
+  const info = () => ({state, loading: nLoading > 0, failures: core.conn_failures(h), queueId: core.conn_has_queue(h) ? queueId : null, lastOkAgoMs: lastOkMs ? Date.now() - lastOkMs : null, pollAgeMs: pollStartMs ? Date.now() - pollStartMs : null});
   /** Feeds one event to the core and performs the action it returns. */
   function feed(tag, a = NaN) {
     if (!running) return;
@@ -104,10 +105,10 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     if (action === 1) register();
     else if (action === 2) poll(core.out_a(), core.out_b() === 1);
     else if (action === 3) abort?.abort();
-    else if (action === 4) init(core.out_b() === 1);
+    else if (action === 4) { init(core.out_b() === 1); feed(0); return; }
     clearTimeout(timer);
     const w = core.conn_wait_until(h);
-    if (!initing && !Number.isNaN(w)) timer = setTimeout(() => feed(0), Math.max(0, w - Date.now()));
+    if (!Number.isNaN(w)) timer = setTimeout(() => feed(0), Math.max(0, w - Date.now()));
   }
   async function register() {
     const r = await zulip.call('POST', 'register', {event_types: eventTypes, apply_markdown: false}, {timeoutMs: 20000});
@@ -116,10 +117,20 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     log('conn', `registered queue ${queueId} after ${r.ms}ms`);
     feed(2, r.data.last_event_id);
   }
-  async function init(resync) {
-    initing = true;
-    try { await onInit(registered, resync); } finally { initing = false; registered = null; }
-    feed(0);
+  /** Loads the state behind a new queue while its events are already asked for. Events change that state, so they wait for it, in order; `onEarly(event)` takes (true) those that do not.
+   * Web log 2026-12-27 06:25: the first poll waited 12 s for the history, and speech and keywords the relay had long answered were read up to 11 s late. */
+  let loading = Promise.resolve(), nLoading = 0;
+  const waiting = [];
+  function init(resync) {
+    const from = registered;
+    registered = null; nLoading++;
+    const askedMs = Date.now(), load = async () => {
+      try { if (running) await onInit(from, resync); } finally {
+        log('conn', `history loaded after ${Date.now() - askedMs}ms, ${waiting.length} events waited`);
+        if (!--nLoading) for (const event of waiting.splice(0)) if (running) onEvent(event);
+      }
+    };
+    loading = loading.then(load, load);
   }
   async function poll(lastEventId, quick) {
     abort = new AbortController();
@@ -132,7 +143,8 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
       for (const event of r.data.events) {
         if (event.id <= lastEventId) continue;
         maxId = Number.isNaN(maxId) ? event.id : Math.max(maxId, event.id);
-        if (event.type !== 'heartbeat') onEvent(event);
+        if (event.type === 'heartbeat' || (nLoading && onEarly(event))) continue;
+        if (nLoading) waiting.push(event); else onEvent(event);
       }
       if (r.data.events.length) log('event', `${r.data.events.length} events (${r.data.events.map(e => e.type).join(',')}) poll ${r.ms}ms`);
       feed(3, maxId);
@@ -163,7 +175,7 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     const now = Date.now();
     if (now - lastTickMs > 10000) kick(`page frozen ${Math.round((now - lastTickMs) / 1000)}s`);
     lastTickMs = now;
-    if (!initing) feed(0);   // the core aborts a stalled poll
+    feed(0);   // the core aborts a stalled poll
     onState(info());
   }, 3000);
   globalThis.addEventListener?.('online', () => kick('online'));

@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=fd23688533';
-import {createLatency} from './latency.mjs?v=fd23688533';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=fd23688533';
-import {useCore} from './text.mjs?v=fd23688533';
-import {createVoice} from './voice.mjs?v=fd23688533';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=fd23688533';
-import {createPlayer} from './player.mjs?v=fd23688533';
-import {createTurn} from './turn.mjs?v=fd23688533';
-import {createModel, parsed, itemsOf} from './model.mjs?v=fd23688533';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=fd23688533';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=fd23688533';
-import {store} from './store.mjs?v=fd23688533';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=fd23688533';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=fd23688533';
-import {createReads} from './reads.mjs?v=fd23688533';
-import {createVoiceControl} from './voicecontrol.mjs?v=fd23688533';
-import {createDictation} from './dictation.mjs?v=fd23688533';
-import {rankTopics} from './grammar.mjs?v=fd23688533';
-import {createRecent, netKind} from './recent.mjs?v=fd23688533';
-import {shouldReport, reportText} from './playwait.mjs?v=fd23688533';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=fd23688533';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=fd23688533';
+import {createLog} from './log.mjs?v=9bf51bf0a2';
+import {createLatency} from './latency.mjs?v=9bf51bf0a2';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=9bf51bf0a2';
+import {useCore} from './text.mjs?v=9bf51bf0a2';
+import {createVoice} from './voice.mjs?v=9bf51bf0a2';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=9bf51bf0a2';
+import {createPlayer} from './player.mjs?v=9bf51bf0a2';
+import {createTurn} from './turn.mjs?v=9bf51bf0a2';
+import {createModel, parsed, itemsOf} from './model.mjs?v=9bf51bf0a2';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=9bf51bf0a2';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=9bf51bf0a2';
+import {store} from './store.mjs?v=9bf51bf0a2';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=9bf51bf0a2';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=9bf51bf0a2';
+import {createReads} from './reads.mjs?v=9bf51bf0a2';
+import {createVoiceControl} from './voicecontrol.mjs?v=9bf51bf0a2';
+import {createDictation} from './dictation.mjs?v=9bf51bf0a2';
+import {rankTopics} from './grammar.mjs?v=9bf51bf0a2';
+import {createRecent, netKind} from './recent.mjs?v=9bf51bf0a2';
+import {shouldReport, reportText} from './playwait.mjs?v=9bf51bf0a2';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=9bf51bf0a2';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=9bf51bf0a2';
 
-const BUILD = 'v2.0-fd23688533';
+const BUILD = 'v2.0-9bf51bf0a2';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -1155,8 +1155,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=fd23688533'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=fd23688533'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=9bf51bf0a2'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=9bf51bf0a2'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1206,7 +1206,7 @@ function debugStatus() {
     `update: latest ${latestBuild ?? 'same'} swapping=${swapping} failed=${failedBuild ?? '-'} idle=${idle()} (why a newer build is not running)`,
     `ua: ${navigator.userAgent}`,
     `page: ${document.visibilityState}, navigator.onLine=${navigator.onLine}`,
-    `events: ${info.state} queue=${info.queueId} lastOk=${info.lastOkAgoMs ?? '-'}ms fails=${info.failures} poll=${info.pollAgeMs ?? '-'}ms`,
+    `events: ${info.state}${info.loading ? ' (history loading)' : ''} queue=${info.queueId} lastOk=${info.lastOkAgoMs ?? '-'}ms fails=${info.failures} poll=${info.pollAgeMs ?? '-'}ms`,
     vctl.debugLine(),
     (st => `stt: n=${st.n} p50=${st.p50}ms p90=${st.p90}ms server-work p50=${st.workP50}ms${st.n >= 3 && st.p50 > 1500 ? '  WARNING: speech-to-text is slow (>1.5 s), the server GPU is probably busy' : ''}`)(voice.sttStats()),
     `voice: ${voiceState.text}; prepared=${voice.preparedCount()} pending=${voice.pendingCount()}`,
@@ -1308,7 +1308,8 @@ function persist() { vctl.prebuildCommands(); clearTimeout(persist.t); persist.t
 /** What the next opening shows at once. A browser gives a page about 5 MB: with long messages the whole did not fit, nothing was kept, and the page opened empty. */
 function saveCache() { if (![600, 300, 120, 40, 15, 5].some(n => store.set('voice2-cache', model.snapshot(current, n)))) log('app', 'no room to keep messages for the next opening'); }
 
-const events = createEvents({core, zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn});
+const events = createEvents({core, zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn,
+  onEarly: e => e.type === 'message' && !!cfg.relayStreamId && e.message.stream_id === cfg.relayStreamId && (voice.onMessage(e.message), true)});
 
 // Blank-feed watchdog and uncaught errors ship the debug log to the server.
 let lastErrLogMs = 0;

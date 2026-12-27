@@ -1,7 +1,7 @@
 /** Manual dictation from the composer's microphone button: clips are transcribed into the draft; "send" goes at once (unfinished clips as audio). */
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=fd23688533';
-import {t, getLang} from './i18n.mjs?v=fd23688533';
-import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=fd23688533';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=9bf51bf0a2';
+import {t, getLang} from './i18n.mjs?v=9bf51bf0a2';
+import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=9bf51bf0a2';
 
 /** ctx: {policy (`../core/src/app.rs`: the draft text, when it is finished, what follows, the retry delay), log, player, voice, recorder(), draft, autosize(), saveDraft(), voiceDown(), isLive(), resumeAfterPause(), maybeAutoplay(), send(), sendLocal(text, items)} */
 export function createDictation(ctx) {
@@ -29,8 +29,10 @@ export function createDictation(ctx) {
     setRecordingUi(true); $('send').disabled = false;
     $('composer').classList.add('warming'); draft.placeholder = t('dict.starting');   // not ready yet: the first moments of speech would be cut off
     const r = await ctx.recorder().start();
+    if (mine.handedOver) return;   // swapped out while the microphone was starting: the next version records and owns the page now (2026-12-27: this one saw a failed start and switched the recording display off)
     if (r.ok && dict === mine) {
       const flowing = await ctx.recorder().whenFlowing();
+      if (mine.handedOver) return;
       if (dict === mine) { $('composer').classList.remove('warming'); draft.placeholder = t('message'); if (flowing) ctx.recorder().beep('ready'); else toast(t('dict.slowMic')); log('mic', `dictation mic ${flowing ? 'ready' : 'not delivering audio after 3 s'}`); }
     }
     if (dict !== mine || !r.ok) { $('composer').classList.remove('warming'); draft.placeholder = t('message'); }
@@ -122,7 +124,7 @@ export function createDictation(ctx) {
   /** For a live swap: what the next version resumes from. This version's pending transcripts are dropped (the next one redoes them from the clips). */
   function snapshot() {
     if (!dict) return null;
-    dict.sentAway = true;
+    dict.sentAway = dict.handedOver = true;
     const {base, parts, stopping, sendAfter, cancelled, wasPlaying} = dict;
     return {base, parts: parts.map(p => ({state: p.state === 'pending' ? 'pending' : p.state, text: p.text, blob: p.blob, speechMs: p.speechMs})), stopping, sendAfter, cancelled, wasPlaying};
   }
@@ -133,7 +135,7 @@ export function createDictation(ctx) {
     setRecordingUi(true); $('send').disabled = false;
     for (const p of mine.parts) if (p.state === 'pending' || p.state === 'failed') transcribe(p, mine);
     sync();
-    if (!mine.stopping) { const r = await ctx.recorder().start(); if (!r.ok && dict === mine) { mine.stopping = true; maybeFinish(); } }
+    if (!mine.stopping) { const r = await ctx.recorder().start(); if (dict === mine && !mine.handedOver) { $('composer').classList.remove('warming'); draft.placeholder = t('message'); } if (!r.ok && dict === mine && !mine.handedOver) { mine.stopping = true; maybeFinish(); } }
     else maybeFinish();
   }
 
