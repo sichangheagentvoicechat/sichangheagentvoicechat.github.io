@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=83cb943710';
-import {createLatency} from './latency.mjs?v=83cb943710';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=83cb943710';
-import {useCore} from './text.mjs?v=83cb943710';
-import {createVoice} from './voice.mjs?v=83cb943710';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=83cb943710';
-import {createPlayer} from './player.mjs?v=83cb943710';
-import {createTurn} from './turn.mjs?v=83cb943710';
-import {createModel, parsed, itemsOf} from './model.mjs?v=83cb943710';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=83cb943710';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=83cb943710';
-import {store} from './store.mjs?v=83cb943710';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=83cb943710';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=83cb943710';
-import {createReads} from './reads.mjs?v=83cb943710';
-import {createVoiceControl} from './voicecontrol.mjs?v=83cb943710';
-import {createDictation} from './dictation.mjs?v=83cb943710';
-import {rankTopics} from './grammar.mjs?v=83cb943710';
-import {createRecent, netKind} from './recent.mjs?v=83cb943710';
-import {shouldReport, reportText} from './playwait.mjs?v=83cb943710';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=83cb943710';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=83cb943710';
+import {createLog} from './log.mjs?v=79a2a86e05';
+import {createLatency} from './latency.mjs?v=79a2a86e05';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=79a2a86e05';
+import {useCore} from './text.mjs?v=79a2a86e05';
+import {createVoice} from './voice.mjs?v=79a2a86e05';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=79a2a86e05';
+import {createPlayer} from './player.mjs?v=79a2a86e05';
+import {createTurn} from './turn.mjs?v=79a2a86e05';
+import {createModel, parsed, itemsOf} from './model.mjs?v=79a2a86e05';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=79a2a86e05';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=79a2a86e05';
+import {store} from './store.mjs?v=79a2a86e05';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=79a2a86e05';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=79a2a86e05';
+import {createReads} from './reads.mjs?v=79a2a86e05';
+import {createVoiceControl} from './voicecontrol.mjs?v=79a2a86e05';
+import {createDictation} from './dictation.mjs?v=79a2a86e05';
+import {rankTopics} from './grammar.mjs?v=79a2a86e05';
+import {createRecent, netKind} from './recent.mjs?v=79a2a86e05';
+import {shouldReport, reportText} from './playwait.mjs?v=79a2a86e05';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=79a2a86e05';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=79a2a86e05';
 
-const BUILD = 'v2.0-83cb943710';
+const BUILD = 'v2.0-79a2a86e05';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -607,13 +607,16 @@ function jump(direction, whole = false, noRestart = false, defer = false, count 
 // ---- waiting and interruptions: the user always knows whether audio is coming ----
 // The core owns the waiting sound (tag 27, after 150 ms, never offline), the "connection lost" sentence (tag 28) and the end beep (tag 29); this shell only reports.
 let lastPlayTapMs = 0, lastErrorTapMs = 0, lastStatus = 'idle', loadingSent = false;
+let loading = null;   // the shown thread whose history is being fetched for the first time
 /** Playback stopped unexpectedly (load error, stall, play rejected): the core says so, at most every 20 s and never while offline. */
 function interrupted(reason) { log('audio', `interrupted: ${reason}`); vctl.cue('interrupted'); }
 /**
  * The reading waits for its audio: 'loading' and 'error' (retrying). Not 'blocked': that waits for a tap (its banner says so), not for audio. Paused is the human's or the
  * connection's; offline the core says "connection lost" once instead of the waiting sound (🧑 "lost connection when no message is playing gives the same sound. That's confusing.").
  */
-function reportLoading(status) { const on = status === 'loading' || status === 'error'; if (on !== loadingSent) { loadingSent = on; vctl.loading(on); } }
+// 🧑 2026-12-27 "As soon as it registers, and opens up that thread, it should say, now at agent ... If it's loading, it should play loading sound": in voice control, also while the
+// history of a thread never shown before is fetched
+function reportLoading(status) { const on = status === 'loading' || status === 'error' || (loading === current && loading !== null && vctl.enabled()); if (on !== loadingSent) { loadingSent = on; vctl.loading(on); } }
 setInterval(() => {
   if (vctl.holdsReading()) tap.step(TAP.inputOpen);   // the override lasts until the next input session
   // 🧑 "it randomly stopped again": a new message held at its start because of background speech stayed paused for a minute; it starts once that speech is over
@@ -748,6 +751,7 @@ function switchTopic(topic, confirmed = false) {
   renderFeed();
   closePicker();
   loading = model.messages(topic).length ? null : topic;
+  reportLoading(player.position().status);
   lat.finish('switchfeed', model.messages(topic).length ? 'from-cache' : 'EMPTY-cache');
   vctl.announceSwitch(topic, confirmed);   // before any playback starts: the click or "Now on X" is sequenced ahead of the messages, never over them
   if (model.messages(topic).length) maybeAutoplay();
@@ -757,7 +761,6 @@ function switchTopic(topic, confirmed = false) {
   renderUnread();
 }
 
-let loading = null;
 /** Loads `topic`'s history, retrying with backoff (offline, 429) until it arrives; the feed shows "Loading…" meanwhile, never blank. */
 async function loadTopicUntilLoaded(topic) {
   for (let attempt = 0; current === topic; attempt++) {
@@ -767,7 +770,7 @@ async function loadTopicUntilLoaded(topic) {
       model.markLoaded(topic);
       if (current !== topic) return;
       hasEarlier = !r.data.found_oldest && r.data.messages.length >= 40;
-      const shown = els.size; loading = null; renderUnread();
+      const shown = els.size; loading = null; reportLoading(player.position().status); renderUnread();
       if (!shown || model.messages(topic).length > shown) renderFeed();   // a cached topic is only redrawn when the fetch found something new
       maybeAutoplay(); offerMissed(topic);
       return;
@@ -892,7 +895,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
 }
 
 const vctl = createVoiceControl({
-  showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
+  reportLoading: () => reportLoading(player.position().status), showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   turn, current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
   sendLate: (text, items, topic) => enqueue(newLocal(text, items, topic)),   // not `sendLocal`: photos chosen since wait for the next reply
 });
@@ -1155,8 +1158,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=83cb943710'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=83cb943710'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=79a2a86e05'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=79a2a86e05'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };

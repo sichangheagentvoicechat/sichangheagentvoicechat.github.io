@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=83cb943710';
-import {pace as createPace} from './vcore.mjs?v=83cb943710';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=83cb943710';
+import {speechLang} from './i18n.mjs?v=79a2a86e05';
+import {pace as createPace} from './vcore.mjs?v=79a2a86e05';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=79a2a86e05';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -477,7 +477,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     },
     /** Speaks `text` (a short prompt) on its own element, without touching the queue. Resolves with the spoken duration in ms (0 on failure). */
     stopSay() { sayGen++; for (const job of [...jobs.values()]) job.stop?.(); sayEl.pause(); earEl.pause(); try { globalThis.speechSynthesis?.cancel(); } catch { /* ignore */ } },
-    async say(text) {
+    /** `onMade`: told once when its speech is there, also when the prompt was stopped meanwhile (it is then kept for the next time). */
+    async say(text, onMade = () => {}) {
       const myGen = ++sayGen;
       const spoken = text.replace(/[_-]/g, ' ');
       const local = () => {   // no connection: the phone's own voice, so prompts and confirmations are never silent
@@ -493,7 +494,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         u = await voice.clipUrl(r.clip, URL_FRESH_MS);
       } finally { making--; }
       if (!u.ok) return local();
-      if (myGen !== sayGen) return 0;   // cancelled while it was being made
+      if (myGen !== sayGen) { sayCache.set(spoken, r.clip); onMade(); return 0; }   // cancelled while it was being made
+      onMade();
       const job = {speech: true, play: () => playToEnd(sayEl, u.url, (r.clip.durationMs ?? 2000) / Math.max(0.5, sayEl.playbackRate || 1), job)};
       return enqueue(job);   // resolves when it starts playing (0 if cancelled first)
     },

@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=83cb943710';
-import {createKeywordSpotter} from './kws.mjs?v=83cb943710';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=83cb943710';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=83cb943710';
-import {$, toast} from './chrome.mjs?v=83cb943710';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=83cb943710';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=83cb943710';
+import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=79a2a86e05';
+import {createKeywordSpotter} from './kws.mjs?v=79a2a86e05';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=79a2a86e05';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=79a2a86e05';
+import {$, toast} from './chrome.mjs?v=79a2a86e05';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=79a2a86e05';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=79a2a86e05';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -238,7 +238,7 @@ export function createVoiceControl(ctx) {
     const tone = () => { if (currentSound !== id) return; log('audio', `spoken ${prompt?.key ?? 'announce'} not played: notice tone instead`); recorder.beep('notice'); done(EARCON_NOTES.notice.length * EARCON_NOTE_S * 1000 + 150); };
     if (!text) { tone(); return; }
     recorder.muteFor(2500 + text.length * 70, true);
-    player.say(text).then(ms => { if (!ms) { tone(); return; } recorder.muteFor(ms, true); done(ms + 150); }, tone);
+    player.say(text, announce ? () => vs(TAG.announceReady, announce) : undefined).then(ms => { if (!ms) { tone(); return; } recorder.muteFor(ms, true); done(ms + 150); }, tone);
   }
   const say = text => { if (text) player.say(text); };
 
@@ -464,7 +464,7 @@ export function createVoiceControl(ctx) {
   }
   async function setVoiceControl(on, save = true) {
     if (on) ctx.turn.take();
-    voiceControl = on; voiceListening = on; if (save) store.set('voice2-vc', on); vs(TAG.voiceOn, '', on ? 1 : 0);
+    voiceControl = on; voiceListening = on; ctx.reportLoading?.(); if (save) store.set('voice2-vc', on); vs(TAG.voiceOn, '', on ? 1 : 0);
     $('set-voice').checked = on; vcUi();
     if (!on) { recorder.listen(false); kwsSpotter.unload(); return; }
     if (kwsEnabled()) loadKws(); else log('kws', 'on-device start word is OFF in Settings: start words take the server path (slower)');
