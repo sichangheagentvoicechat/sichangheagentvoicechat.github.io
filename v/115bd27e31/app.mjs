@@ -1,27 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=c4feb7a02f';
-import {createLatency} from './latency.mjs?v=c4feb7a02f';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=c4feb7a02f';
-import {useCore} from './text.mjs?v=c4feb7a02f';
-import {createVoice} from './voice.mjs?v=c4feb7a02f';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=c4feb7a02f';
-import {createPlayer} from './player.mjs?v=c4feb7a02f';
-import {createTurn} from './turn.mjs?v=c4feb7a02f';
-import {createModel, parsed, itemsOf} from './model.mjs?v=c4feb7a02f';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=c4feb7a02f';
-import {store} from './store.mjs?v=c4feb7a02f';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=c4feb7a02f';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=c4feb7a02f';
-import {createReads} from './reads.mjs?v=c4feb7a02f';
-import {createVoiceControl} from './voicecontrol.mjs?v=c4feb7a02f';
-import {createDictation} from './dictation.mjs?v=c4feb7a02f';
-import {rankTopics} from './grammar.mjs?v=c4feb7a02f';
-import {createRecent, netKind} from './recent.mjs?v=c4feb7a02f';
-import {shouldReport, reportText} from './playwait.mjs?v=c4feb7a02f';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=c4feb7a02f';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=c4feb7a02f';
+import {createLog} from './log.mjs?v=115bd27e31';
+import {createLatency} from './latency.mjs?v=115bd27e31';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=115bd27e31';
+import {useCore} from './text.mjs?v=115bd27e31';
+import {createVoice} from './voice.mjs?v=115bd27e31';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=115bd27e31';
+import {createPlayer} from './player.mjs?v=115bd27e31';
+import {createTurn} from './turn.mjs?v=115bd27e31';
+import {createModel, parsed, itemsOf} from './model.mjs?v=115bd27e31';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=115bd27e31';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=115bd27e31';
+import {store} from './store.mjs?v=115bd27e31';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=115bd27e31';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=115bd27e31';
+import {createReads} from './reads.mjs?v=115bd27e31';
+import {createVoiceControl} from './voicecontrol.mjs?v=115bd27e31';
+import {createDictation} from './dictation.mjs?v=115bd27e31';
+import {rankTopics} from './grammar.mjs?v=115bd27e31';
+import {createRecent, netKind} from './recent.mjs?v=115bd27e31';
+import {shouldReport, reportText} from './playwait.mjs?v=115bd27e31';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=115bd27e31';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=115bd27e31';
 
-const BUILD = 'v2.0-c4feb7a02f';
+const BUILD = 'v2.0-115bd27e31';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -51,7 +52,7 @@ cfg = await completeAccount(cfg, zulip, store);
 
 const model = createModel(cfg);
 let lastDelayToastMs = 0;
-const voice = createVoice({zulip, cfg, log, onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
+const voice = createVoice({zulip, cfg, log, onPosted: () => events.posted(), onPostFailed: atMs => events.postFailed(atMs), onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
 let current = store.get('voice2-topic', null);
 let autoplay = store.get('voice2-autoplay', true);
 // 🧑 "When the screen is wide enough ... agent selection panel to the left side ... able to be hidden": wide screens dock the picker as a sidebar (non-modal dialog); the choice is per device
@@ -543,7 +544,20 @@ const OTHER_TAB_RETRY_MS = 3000;
 function pausedAcrossSwap() {
   return !!(tap.hold() && player.position().status === 'idle' && navCut());
 }
+/** 🧑 2026-12-27 "After switching to an agent, it just was silent": with autoplay off a switch says why nothing plays, or that nothing is new (the core's rule, `app.rs` `after_switch`). */
+function tellHeld() {
+  if (heldSwitch !== current || autoplay) return;
+  const unread = model.unreadAgentMessages(current).length > 0;
+  if (!unread && !model.isLoaded(current)) return;   // asked again when the history is there
+  heldSwitch = null;
+  const what = policy.afterSwitch({blocked: vctl.holdsReading() || dictation.active(), resume: !!navCut(), unread});
+  log('audio', `switched to ${current}, autoplay off: ${what}`);
+  if (what === 'quiet' || !vctl.enabled()) return;   // who taps threads with autoplay off and without voice control expects no sound
+  vctl.cue(what === 'held' ? 'autoplay_held' : 'nothing');
+  toast(t(what === 'held' ? 'toast.autoplayHeld' : 'toast.nothingNew'));
+}
 function maybeAutoplay(asked = false) {
+  if (!asked) tellHeld();
   const ctx = gateCtx();
   if (asked) ctx.autoplay = true;
   const gate = policy.autoplayGate(ctx);   // the core decides (`app.rs`): never over a chime, a replacement, speech or a swap-held pause
@@ -584,7 +598,7 @@ function endOfQueue() {
 }
 /**
  * Steps one spoken chunk (one whole message when `whole`; `count` steps at once). The core (`nav.rs`) decides where: the first tap plays at once; further taps in quick
- * succession only move the highlighted target, and the core's last target plays when they stop. Previous restarts the chunk if it played >2 s (unless `noRestart`).
+ * succession only move the highlighted target, and the core's last target plays when they stop. Previous message: from a later chunk to the message's beginning, from its first chunk to the message before.
  */
 function jump(direction, whole = false, noRestart = false, defer = false, count = 1) {
   log('app', `skip ${direction * count}${whole ? ' message' : ''}`);
@@ -606,13 +620,16 @@ function jump(direction, whole = false, noRestart = false, defer = false, count 
 // ---- waiting and interruptions: the user always knows whether audio is coming ----
 // The core owns the waiting sound (tag 27, after 150 ms, never offline), the "connection lost" sentence (tag 28) and the end beep (tag 29); this shell only reports.
 let lastPlayTapMs = 0, lastErrorTapMs = 0, lastStatus = 'idle', loadingSent = false;
+let loading = null;   // the shown thread whose history is being fetched for the first time
 /** Playback stopped unexpectedly (load error, stall, play rejected): the core says so, at most every 20 s and never while offline. */
 function interrupted(reason) { log('audio', `interrupted: ${reason}`); vctl.cue('interrupted'); }
 /**
  * The reading waits for its audio: 'loading' and 'error' (retrying). Not 'blocked': that waits for a tap (its banner says so), not for audio. Paused is the human's or the
  * connection's; offline the core says "connection lost" once instead of the waiting sound (🧑 "lost connection when no message is playing gives the same sound. That's confusing.").
  */
-function reportLoading(status) { const on = status === 'loading' || status === 'error'; if (on !== loadingSent) { loadingSent = on; vctl.loading(on); } }
+// 🧑 2026-12-27 "As soon as it registers, and opens up that thread, it should say, now at agent ... If it's loading, it should play loading sound": in voice control, also while the
+// history of a thread never shown before is fetched
+function reportLoading(status) { const on = status === 'loading' || status === 'error' || (loading === current && loading !== null && vctl.enabled()); if (on !== loadingSent) { loadingSent = on; vctl.loading(on); } }
 setInterval(() => {
   if (vctl.holdsReading()) tap.step(TAP.inputOpen);   // the override lasts until the next input session
   // 🧑 "it randomly stopped again": a new message held at its start because of background speech stayed paused for a minute; it starts once that speech is over
@@ -711,6 +728,7 @@ function switchBack() {
 }
 
 let lastSwitchMs = 0;
+let heldSwitch = null;   // the same with autoplay off, until the human is told why nothing plays
 let switchedTo = null;   // the thread just switched to, until autoplay says whether anything plays there
 function switchTopic(topic, confirmed = false) {
   if (topic === urgentTopic) hideUrgent();
@@ -725,13 +743,14 @@ function switchTopic(topic, confirmed = false) {
       log('app', `urgent thread ${topic}: redirected to ${real}`);
       topic = real;
     } }
-  switchedTo = autoplay ? topic : null;
+  switchedTo = autoplay ? topic : null; heldSwitch = autoplay || topic === current ? null : topic;
   lastSwitchMs = Date.now();
   setFollow(true);
   lat.begin('switchfeed', 'switch-render');
   lat.finish('switch', 'switched');
   if (topic === current) { closePicker(); return; }
   player.stop();
+  tap.step(TAP.hold, {on: false});   // a pause belongs to the thread left, as in the core (`ThreadChanged` clears `user_held`) and Neovim: else the core's Play is refused here over and over (🧑 2026-12-27 "It did not play anything after switching next")
   clearTimeout(skipTimer); skipTarget = null; clearTimeout(maybeAutoplay.t); clearTimeout(resumeAfterPause.t); navEv('H');   // nothing scheduled for the thread left starts later; the core keeps where it stopped
   nowMsgId = null; directives.switched(); hideBanner();
   vctl.leavingThread?.();   // an open voice reply's text is not left in this thread's saved draft (the core draws it where the reply goes)
@@ -741,11 +760,12 @@ function switchTopic(topic, confirmed = false) {
   store.set('voice2-topic', topic);
   renderPrevButton();
   $('draft').value = store.get('voice2-draft:' + topic, '');
-  autosize();
+  photos.render(); autosize();
   hasEarlier = false;
   renderFeed();
   closePicker();
   loading = model.messages(topic).length ? null : topic;
+  reportLoading(player.position().status);
   lat.finish('switchfeed', model.messages(topic).length ? 'from-cache' : 'EMPTY-cache');
   vctl.announceSwitch(topic, confirmed);   // before any playback starts: the click or "Now on X" is sequenced ahead of the messages, never over them
   if (model.messages(topic).length) maybeAutoplay();
@@ -755,7 +775,6 @@ function switchTopic(topic, confirmed = false) {
   renderUnread();
 }
 
-let loading = null;
 /** Loads `topic`'s history, retrying with backoff (offline, 429) until it arrives; the feed shows "Loading…" meanwhile, never blank. */
 async function loadTopicUntilLoaded(topic) {
   for (let attempt = 0; current === topic; attempt++) {
@@ -765,7 +784,7 @@ async function loadTopicUntilLoaded(topic) {
       model.markLoaded(topic);
       if (current !== topic) return;
       hasEarlier = !r.data.found_oldest && r.data.messages.length >= 40;
-      const shown = els.size; loading = null; renderUnread();
+      const shown = els.size; loading = null; reportLoading(player.position().status); renderUnread();
       if (!shown || model.messages(topic).length > shown) renderFeed();   // a cached topic is only redrawn when the fetch found something new
       maybeAutoplay(); offerMissed(topic);
       return;
@@ -826,32 +845,32 @@ function setSide(on) { sideOn = on; store.set('voice2-side', on); applyDock(); }
 $('side-close').onclick = () => { if (docked()) setSide(false); else $('picker').close(); };
 sideMq.addEventListener('change', applyDock);
 
-// ---- attachments: upload to Zulip, then the link goes into the draft like any message text ----
-$('attach').onclick = () => $('attach-input').click();
-$('attach-input').onchange = async e => {
-  const files = [...e.target.files]; e.target.value = '';
-  if (!files.length) return;
-  toast(t('toast.uploading', {n: files.length}));
-  $('attach').classList.add('busy');   // 🧑 buttons show they are loading
-  const links = [];
-  try {
-  for (const file of files) {
+// ---- files added to a message (photos.mjs): previews above the box until it is sent ----
+const photos = createPhotos({tray: $('photos'), current: () => current, urlOf: attUrl, store, log, t, toast, onChange: () => autosize(), voiceBusy: () => vctl.unfinished(), failed: () => cue('upload_failed'),
+  async upload(file) {
     const form = new FormData(); form.append('file', file, file.name || `photo-${Date.now()}`);
     const up = await zulip.call('POST', 'user_uploads', form, {timeoutMs: 120000});
-    log('att', `upload ${file.name} ${file.size}B: ${up.ok ? 'ok' : up.error}`);
-    if (up.ok) links.push(`[${(file.name || 'file').replace(/[\[\]]/g, '')}](${up.data.uri})`);
-    else { cue('upload_failed'); flash('✕'); toast(t('toast.uploadFailed', {name: file.name, error: up.error})); }
-  }
-  } finally { $('attach').classList.remove('busy'); }
-  if (!links.length) return;
-  draftEl.value = [draftEl.value.trimEnd(), ...links].filter(Boolean).join('\n'); autosize(); saveDraft();
-  toast(links.length > 1 ? t('toast.attachedN') : t('toast.attached1'));
-};
+    return up.ok ? {ok: true, uri: up.data.uri} : {ok: false, error: up.error};
+  },
+  post: (topic, text) => enqueue(newLocal(text, null, topic))});
+$('attach').onclick = () => $('attach-input').click();
+$('attach-input').onchange = e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) photos.add(files); };
+{ const hasFiles = e => [...e.dataTransfer?.types ?? []].includes('Files'), mark = on => document.documentElement.classList.toggle('dropping', on);
+  document.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); if (!current) return; e.dataTransfer.dropEffect = 'copy'; mark(true); clearTimeout(mark.t); mark.t = setTimeout(() => mark(false), 300); });   // it fires all the time while something is held over the page
+  document.addEventListener('drop', async e => {
+    mark(false);
+    if (!hasFiles(e)) { if (isLocalPath(e.dataTransfer?.getData('text/plain') || e.dataTransfer?.getData('text/uri-list'))) { e.preventDefault(); toast(t('photo.path')); } return; }
+    e.preventDefault();   // else the browser leaves the page to show the file
+    const topic = current;   // reading a folder takes a moment, and another conversation may be open by then
+    if (!topic) return;
+    const {files, skipped} = await dropped(e.dataTransfer);
+    photos.add(files, skipped, topic);
+  }); }
 
 // ---- composer: typing and sending ----
 const draftEl = $('draft');
 let localCounter = 0;
-function autosize() { draftEl.style.height = 'auto'; $('composer').classList.toggle('tall', dictation.active() || draftEl.value.length > 28 || draftEl.value.includes('\n')); draftEl.style.height = Math.min(draftEl.scrollHeight, innerHeight * 0.4) + 'px'; $('send').disabled = !dictation.active() && !draftEl.value.trim(); }
+function autosize() { draftEl.style.height = 'auto'; $('composer').classList.toggle('tall', dictation.active() || draftEl.value.length > 28 || draftEl.value.includes('\n')); draftEl.style.height = Math.min(draftEl.scrollHeight, innerHeight * 0.4) + 'px'; $('send').disabled = !dictation.active() && !draftEl.value.trim() && !photos.any(current); }
 function saveDraft() { if (current) store.set('voice2-draft:' + current, draftEl.value); }
 draftEl.addEventListener('input', () => { autosize(); saveDraft(); });
 draftEl.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); $('composer').requestSubmit(); } });
@@ -890,8 +909,9 @@ function navigate({dir, whole, count, restart, unread, end}) {
 }
 
 const vctl = createVoiceControl({
-  showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m).slice(0, 2) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
+  reportLoading: () => reportLoading(player.position().status), showClosing, core, kept, store, log, lat, player, zulip, voice, model, draft: draftEl, autosize, saveDraft, navigate, send, sendLocal, switchTopic, setAutoplay, switchBack, switchNextUnread, listed: () => rank('').map(x => x.t), warmItems: name => { const m = model.unreadAgentMessages(name)[0]; /* what is known: no Zulip call for a warm */ return m ? itemsOf(m) : []; }, sendLog, autoplay: () => autoplay, maybeAutoplay, resumeAfterPause, holdPlayback, readFrom,
   turn, current: () => current, topicOf, dictating: () => dictation.active(), onClip: (...a) => dictation.onClip(...a), onLevel: drawLevel,
+  sendLate: (text, items, topic) => enqueue(newLocal(text, items, topic)),   // not `sendLocal`: photos chosen since wait for the next reply
 });
 const dictation = createDictation({
   policy, turn, log, player, voice, recorder: () => vctl.recorder, draft: draftEl, autosize, saveDraft, send, sendLocal, resumeAfterPause, holdPlayback, maybeAutoplay,
@@ -926,14 +946,20 @@ function enqueue(local) {
   sendStep(0, [local.localId, local.topic, local.text], local.items ? 1 : 0, Number(zulip.isOnline()));
   return local;
 }
-function sendLocal(text, items, topic) { return enqueue(newLocal(text, items, topic)); }
+function sendLocal(text, items, topic) {
+  const local = enqueue(newLocal(text, items, topic));
+  if (items) photos.follow(local.topic);
+  return local;
+}
+const MAX_MESSAGE = 10000;   // Zulip's limit, in characters
 function send() {
   const text = draftEl.value.trim();
-  if (!text || !current) return;
-  vctl.closeForManualSend();
-  draftEl.value = '';
-  saveDraft(); autosize();
-  enqueue(newLocal(text));
+  if (!current || (!text && !photos.any(current))) return;
+  if (text) { vctl.closeForManualSend(); draftEl.value = ''; saveDraft(); }
+  const links = photos.take(current).join('\n'), all = [text, links].filter(Boolean).join('\n');
+  autosize();
+  if (all.length <= MAX_MESSAGE) { if (all) enqueue(newLocal(all)); }
+  else { enqueue(newLocal(text)); if (links) enqueue(newLocal(links)); }
 }
 
 /** Unsent messages survive a reload: queued/sending/failed locals are saved (voice clips as base64 WAV) and re-sent with the same id. */
@@ -1035,7 +1061,13 @@ async function checkLocal(l) {
 function renderRate() { $('rate').textContent = rate.toFixed(1) + '×'; $('slower').disabled = rate <= 0.5; $('faster').disabled = rate >= 3; $('set-rate').value = rate; $('set-rate-text').textContent = rate.toFixed(1) + '×'; }
 function setRate(value) { rate = Math.round(Math.min(3, Math.max(0.5, value)) * 10) / 10; player.setRate(rate); store.set('voice2-rate', rate); renderRate(); }
 function renderAuto() { $('auto').setAttribute('aria-pressed', String(autoplay)); $('set-auto').checked = autoplay; }
-function setAutoplay(value) { autoplay = value; store.set('voice2-autoplay', value); vctl.autoplayChanged(); renderAuto(); if (value) maybeAutoplay(); else if (player.position().status === 'idle') hideBanner(); }
+/** `by`: button, settings, key or voice. An accidental tap was noticed only as silence (2026-12-27), so a change is logged and, in voice control, said. */
+function setAutoplay(value, by) {
+  autoplay = value; heldSwitch = null; store.set('voice2-autoplay', value); vctl.autoplayChanged();
+  log('app', `autoplay ${value ? 'on' : 'off'} (${by})`); toast(t(value ? 'toast.autoplayOn' : 'toast.autoplayOff'));
+  if (vctl.enabled()) vctl.cue(value ? 'autoplay_on' : 'autoplay_off');
+  renderAuto(); if (value) maybeAutoplay(); else if (player.position().status === 'idle') hideBanner();
+}
 
 let lastScroll = 0, scrolledAway = false;
 feed.addEventListener('scroll', () => {
@@ -1116,10 +1148,10 @@ for (const [id, direction] of [['prev', -1], ['next', 1]]) {
 $('first-unread').onclick = showFirstUnread;
 $('slower').onclick = () => setRate(rate - 0.1);
 $('faster').onclick = () => setRate(rate + 0.1);
-$('auto').onclick = () => setAutoplay(!autoplay);
+$('auto').onclick = () => setAutoplay(!autoplay, 'button');
 $('set-hide-att').checked = hideAllAttachments.on;
 $('set-hide-att').onchange = e => { hideAllAttachments.on = e.target.checked; if (e.target.checked) try { localStorage.removeItem('voice2-att-expanded'); } catch { /* ignore */ } store.set('voice2-hide-att', e.target.checked ? '1' : '0'); try { localStorage.setItem('voice2-hide-att', e.target.checked ? '1' : '0'); } catch { /* ignore */ } renderFeed(); };
-$('set-auto').onchange = e => setAutoplay(e.target.checked);
+$('set-auto').onchange = e => setAutoplay(e.target.checked, 'settings');
 // ---- language: the interface, spoken prompts and speech hints follow it; the voice keywords stay English ----
 $('set-lang').value = getLang();
 $('set-lang').onchange = e => setLang(e.target.value);
@@ -1146,8 +1178,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=c4feb7a02f'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=c4feb7a02f'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=115bd27e31'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=115bd27e31'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1197,7 +1229,7 @@ function debugStatus() {
     `update: latest ${latestBuild ?? 'same'} swapping=${swapping} failed=${failedBuild ?? '-'} idle=${idle()} (why a newer build is not running)`,
     `ua: ${navigator.userAgent}`,
     `page: ${document.visibilityState}, navigator.onLine=${navigator.onLine}`,
-    `events: ${info.state} queue=${info.queueId} lastOk=${info.lastOkAgoMs ?? '-'}ms fails=${info.failures} poll=${info.pollAgeMs ?? '-'}ms`,
+    `events: ${info.state}${info.loading ? ' (history loading)' : ''} queue=${info.queueId} lastOk=${info.lastOkAgoMs ?? '-'}ms fails=${info.failures} poll=${info.pollAgeMs ?? '-'}ms`,
     vctl.debugLine(),
     (st => `stt: n=${st.n} p50=${st.p50}ms p90=${st.p90}ms server-work p50=${st.workP50}ms${st.n >= 3 && st.p50 > 1500 ? '  WARNING: speech-to-text is slow (>1.5 s), the server GPU is probably busy' : ''}`)(voice.sttStats()),
     `voice: ${voiceState.text}; prepared=${voice.preparedCount()} pending=${voice.pendingCount()}`,
@@ -1299,7 +1331,8 @@ function persist() { vctl.prebuildCommands(); clearTimeout(persist.t); persist.t
 /** What the next opening shows at once. A browser gives a page about 5 MB: with long messages the whole did not fit, nothing was kept, and the page opened empty. */
 function saveCache() { if (![600, 300, 120, 40, 15, 5].some(n => store.set('voice2-cache', model.snapshot(current, n)))) log('app', 'no room to keep messages for the next opening'); }
 
-const events = createEvents({core, zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn});
+const events = createEvents({core, zulip, log, eventTypes: ['message', 'update_message_flags', 'update_message', 'delete_message'], onInit, onEvent, onState: renderConn,
+  onEarly: e => e.type === 'message' && !!cfg.relayStreamId && e.message.stream_id === cfg.relayStreamId && (voice.onMessage(e.message), true)});
 
 // Blank-feed watchdog and uncaught errors ship the debug log to the server.
 let lastErrLogMs = 0;
@@ -1380,7 +1413,7 @@ addEventListener('keydown', e => {
     ArrowLeft: () => jump(-1), ArrowRight: () => jump(1),
     'Shift+ArrowLeft': () => jump(-1, true), 'Shift+ArrowRight': () => jump(1, true),
     '[': () => setRate(rate - 0.1), ']': () => setRate(rate + 0.1),
-    a: () => setAutoplay(!autoplay),
+    a: () => setAutoplay(!autoplay, 'key'),
     m: () => $('mic').click(),
     i: () => draftEl.focus(),
     '/': () => $('find').click(),
@@ -1460,7 +1493,7 @@ vctl.start();
   if (open && !handoff) { store.set('voice2-open-reply', null); if (open.topic && open.text) { store.set('voice2-draft:' + open.topic, open.text); log('app', 'words of a spoken reply cut off by a reload are back in the box'); } } }
 if (current) draftEl.value = store.get('voice2-draft:' + current, '');
 renderFeed(); renderUnread();
-autosize();
+photos.restore(handoff?.files); autosize();
 if (!handoff) logOpening();
 renderConn(events.info());
 events.start();
@@ -1484,7 +1517,7 @@ window.__voice = {swapLate: () => { swapWaiting = 1; }, saveCache, sendLocal: (t
 /** Tears this version down for a swap and returns what the next one resumes from. Each step is isolated: a failure is logged and the rest still runs. */
 function stop() {
   const wasPlaying = ['playing', 'loading'].includes(player.position().status) && !tap.hold();
-  const handoff = {userHold: tap.hold(), follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD, wasPlaying, vc: vctl.snapshot(), dict: dictation.snapshot()};
+  const handoff = {userHold: tap.hold(), follow, nowMsgId, nowIdx, scrollTop: feed.scrollTop, build: BUILD, wasPlaying, vc: vctl.snapshot(), dict: dictation.snapshot(), files: photos.stop()};
   const step = (what, fn) => { try { fn(); } catch (error) { log('app', `stop ${what}: ${error.message}`); } };
   step('events', () => events.stop());   // the next version registers a fresh queue
   step('cache', () => { clearTimeout(persist.t); saveCache(); });

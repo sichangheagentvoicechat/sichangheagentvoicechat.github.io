@@ -1,7 +1,7 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=115bd27e31';
-import {clipSeconds} from './recorder.mjs?v=115bd27e31';
+import {t} from './i18n.mjs?v=2bcaf59351';
+import {clipSeconds} from './recorder.mjs?v=2bcaf59351';
 const LOG_ENCODED_MAX = 8500;   // the encoded text of one part: the request message around it must stay under Zulip's 10000 characters
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;
@@ -226,6 +226,16 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
     return request('log', {label, text, audio: up.data.uri, attachment: `[voice](${up.data.uri})`}, 60000)   // Zulip lets the service fetch only an upload a message links (HTTP 403 without it);
   }
 
+  const closedMore = new Map();   // message id -> the closed thread names in it; such a message never changes
+  /** The names of closed threads in the messages `ids` (a ping's `closedMore`, `../service/protocol.md`): `{names, complete}`; each message is read once. */
+  async function closedNames(ids = []) {
+    await Promise.all(ids.filter(id => !closedMore.has(id)).map(async id => {
+      const r = await zulip.call('GET', `messages/${id}`, {apply_markdown: false});
+      try { const names = JSON.parse(r.data.message.content).closed_more; if (Array.isArray(names)) closedMore.set(id, names); } catch { log('relay', `closed threads in message ${id} not read: ${r.error ?? 'not a list'}`); }
+    }));
+    for (const id of closedMore.keys()) if (!ids.includes(id)) closedMore.delete(id);
+    return {names: ids.flatMap(id => closedMore.get(id) ?? []), complete: ids.every(id => closedMore.has(id))};
+  }
   async function ping() {
     const r = await request('ping', {t: Date.now()}, 15000);
     return r.ok ? {ok: true, ...r.result, totalMs: r.totalMs} : r;
@@ -237,5 +247,5 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
     return r.ok ? {ok: true, list: Array.isArray(r.result.keywords) ? r.result.keywords : []} : r;
   }
 
-  return {sttStats, sttMsPerAudioS, onMessage, backfill, catchUp, sendVoice, bundleFor, chunkIndex, ttsBatch, onPrepared: f => { preparedWatchers.add(f); return () => preparedWatchers.delete(f); }, preparedEntries: () => [...bundles.values()].flat(), sendLog, sendRecent, stt, clipUrl, ping, keywords, gateClear: () => zulip.gateClear(), limitedMs: () => zulip.rateLimitedForMs(), callsLastMinute: () => zulip.callsLastMinute(), preparedCount: () => bundles.size, pendingCount: () => pending.size};
+  return {closedNames, sttStats, sttMsPerAudioS, onMessage, backfill, catchUp, sendVoice, bundleFor, chunkIndex, ttsBatch, onPrepared: f => { preparedWatchers.add(f); return () => preparedWatchers.delete(f); }, preparedEntries: () => [...bundles.values()].flat(), sendLog, sendRecent, stt, clipUrl, ping, keywords, gateClear: () => zulip.gateClear(), limitedMs: () => zulip.rateLimitedForMs(), callsLastMinute: () => zulip.callsLastMinute(), preparedCount: () => bundles.size, pendingCount: () => pending.size};
 }

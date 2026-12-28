@@ -5,7 +5,7 @@
 const RS = '\x1e', US = '\x1f', GS = '\x1d';
 const enc = new TextEncoder(), dec = new TextDecoder();
 
-export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29, here: 30, joined: 31, unheard: 34};
+export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29, here: 30, joined: 31, unheard: 34, announceReady: 36};
 export const CONN = {live: 0, retrying: 1, offline: 2};
 export const KW = {ATTENTION: 0, POTATO: 1, TORNADO: 2, TOMATO: 3};
 export const TIMERS = ['empty', 'end', 'command', 'choice', 'verify', 'pulse', 'play_ack', 'replace', 'loading'];   // by id (`timer_of` in ffi.rs); the shell runs any id it is given
@@ -21,9 +21,10 @@ function parse(out) {
       switch (f[0]) {
         case 'sound': return {kind: 'sound', id: Number(f[1]), earcon: f[2] === 'earcon' ? f[3] : null, say: f[2] === 'say' ? prompt(f[3]) : null, announce: f[2] === 'announce' ? f[3] : null, waiting: f[2] === 'waiting', urgent: f[2] === 'urgent' ? {topic: f[3], speak: f[4] === '1'} : null};
         case 'send': return {kind: 'send', text: f[1], thread: f[2] ?? ''};   // the thread the reply goes to (empty: the one shown)
-        case 'draft': case 'heard': case 'switch': case 'switch_next': case 'log': return {kind: f[0], text: f[1]};
+        case 'draft': case 'heard': case 'switch': case 'switch_next': case 'autoplay': case 'log': return {kind: f[0], text: f[1]};
         case 'navigate': return {kind: 'navigate', nav: {dir: Number(f[1]), count: Number(f[2]), whole: f[3] === '1', unread: f[4] === '1', restart: f[5] === '1', end: f[6] === '1'}};
         case 'warm': return {kind: 'warm', names: f.slice(1)};
+        case 'send_late': return {kind: 'send_late', thread: f[1], text: f[2] ?? '', utts: f.slice(3).map(Number)};   // speech of a reply sent by hand, for the thread that reply went to
         case 'unheard': return {kind: 'unheard', utts: f.slice(1).map(Number)};
         case 'read_from': return {kind: 'read_from', id: Number(f[1]), chunk: Number(f[2])};
         case 'notify': return {kind: 'notify', prompt: prompt(f[1])};
@@ -109,8 +110,8 @@ export function createPlan(core) {
       return {queue: pairs(out, 'Q '), markHand: line('H'), markHeard: line('D'), clearPos: /^C$/m.test(out), resumed: /^R$/m.test(out)};
     },
     /** A skip: `{kind: 'to', msgId, idx} | 'end' | 'noEarlier' | 'nothing'`. */
-    jump(msgs, {whole = false, dir = 1, playedMs = 0, from = null, burst = false, noRestart = false, heard = null, anchor = null}) {
-      const out = run(`J ${whole ? 1 : 0} ${dir} ${Math.round(playedMs)} ${at(from)} ${burst ? 1 : 0} ${noRestart ? 1 : 0} ${at(heard)} ${num(anchor)}`, msgs), f = out.split(' ');
+    jump(msgs, {whole = false, dir = 1, from = null, burst = false, noRestart = false, heard = null, anchor = null}) {
+      const out = run(`J ${whole ? 1 : 0} ${dir} 0 ${at(from)} ${burst ? 1 : 0} ${noRestart ? 1 : 0} ${at(heard)} ${num(anchor)}`, msgs), f = out.split(' ');
       return f[0] === 'To' ? {kind: 'to', msgId: +f[1], idx: +f[2]} : {kind: {End: 'end', NoEarlier: 'noEarlier'}[f[0]] ?? 'nothing'};
     },
   };
@@ -207,7 +208,7 @@ export const pace = core => ({
   heardDone: (pausedMs, startMs, endMs) => core.pace_heard_done(pausedMs, startMs, endMs) === 1,
   resumeSeek: (seekMs, pausedMs, endMs) => core.pace_resume_seek(seekMs, pausedMs, endMs),
   /** Of a batch of `total` chunks, how many go in the first request; `cold`: nothing plays and the human waits for the first (it goes alone, the rest right behind). */
-  first: (total, cold) => core.pace_first(total, cold ? 1 : 0),
+  first: (total, cold, second) => core.pace_first(total, cold ? 1 : second ? 2 : 0),
   /** Where a chunk's audio comes from: `seen` {serviceFits, serviceLoaded, localFits, localLoaded, localEngine, inFlight} -> 'service' | 'local' | 'join' | 'request'. */
   source: seen => ['service', 'local', 'join', 'request'][core.pace_source(SOURCE_BITS.reduce((b, k, i) => b | (seen[k] ? 1 << i : 0), 0))],
   /** What to load ahead: `keys[i]` names the bundle of the i-th chunk from the playing one on (0: none); the positions to load. */
@@ -246,6 +247,8 @@ export const appPolicy = core => {
     },
     /** A new agent message in the thread shown (`app_arrival`): 'nothing' | 'heard' | 'later' | 'banner' | 'append' | 'start'. */
     arrival: c => ARRIVAL[core.app_arrival(ARRIVAL_BITS.reduce((b, k, i) => b | (c[k] ? 1 << i : 0), 0))],
+    /** What follows a switch (`app_after_switch`), asked with autoplay off: 'held' (something would play) | 'nothingHeld' | 'quiet' (a reply is open). */
+    afterSwitch: ({blocked, resume, unread}) => ['quiet', '', '', '', 'held', 'nothingHeld'][core.app_after_switch((blocked ? 2 : 0) | (resume ? 4 : 0) | (unread ? 8 : 0))],
     /** A start-word clip with or without an on-device keyword: 'upload' | 'check' | 'drop' (`app_start_clip`). */
     startClip: ({noHit, waiting, emptyGrace, peak = 0}, speechMs, checksLastMin) => ['upload', 'check', 'drop'][core.app_start_clip((noHit ? 1 : 0) | (waiting ? 2 : 0) | (emptyGrace ? 4 : 0), speechMs, checksLastMin, peak)],
     sendNow: (hasContent, wasPlaying) => THEN[core.dict_send_now(hasContent ? 1 : 0, wasPlaying ? 1 : 0)],

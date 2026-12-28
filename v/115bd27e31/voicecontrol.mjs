@@ -8,13 +8,13 @@
  *   holds everything said right after it (`CaptureFrom` is logged; the clip is the recorder's pre-roll, which starts before the word ended)
  * - every utterance has an id (`uttOf`): `Onset` when speech starts, `Partial`/`Final` per transcript, `Failed` when the transcript did not come
  */
-import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=c4feb7a02f';
-import {createKeywordSpotter} from './kws.mjs?v=c4feb7a02f';
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=c4feb7a02f';
-import {t as tr, getLang, onLangChange} from './i18n.mjs?v=c4feb7a02f';
-import {$, toast} from './chrome.mjs?v=c4feb7a02f';
-import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=c4feb7a02f';
-import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=c4feb7a02f';
+import {createRecorder, joinWavs, EARCON_NOTES, EARCON_NOTE_S} from './recorder.mjs?v=115bd27e31';
+import {createKeywordSpotter} from './kws.mjs?v=115bd27e31';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH, ROLE_TOKEN, ZH_DEFAULTS, hasHan} from './text.mjs?v=115bd27e31';
+import {t as tr, getLang, onLangChange} from './i18n.mjs?v=115bd27e31';
+import {$, toast} from './chrome.mjs?v=115bd27e31';
+import {normalize, commandPhrases, ZH_COMMAND_PROMPT, LONG_SILENCE_DEFAULT_S} from './grammar.mjs?v=115bd27e31';
+import {createVoiceCore, TAG, KW, CONN, STATE, appPolicy} from './vcore.mjs?v=115bd27e31';
 
 const EARCON_GAIN = {cancel: 0.85, command: 0.75, empty: 0.7, pulseInput: 0.35, pulseCommand: 0.35, disconnected: 0.7};   // the quiet pulses were the ones the human could not hear
 const MODE_BANNER_MS = 3500;   // 🧑 "You should. Show the indicator for still listening when you play that beat": the bar stays this long after a beat
@@ -132,12 +132,17 @@ export function createVoiceControl(ctx) {
     // said and the reply went, or was dropped, without waiting for them
     if (taking(after) && !taking(before) && !(after & STATE.command) && lastOnsetUtt === null && recorder.inUtterance()) { lastOnsetUtt = ++utteranceCount; replyUtts.add(lastOnsetUtt); vs(TAG.onset, '', lastOnsetUtt); }
   }
+  function audioItems(utts) {
+    const items = [];
+    for (const u of utts) { if (blobs.has(u)) items.push({blob: blobs.get(u)}); else log('vc', `the audio of speech ${u} is not here any more`); blobs.delete(u); }
+    return items;
+  }
   const sendWithFailedAudio = (text, topic, b = base) => {
     const items = [];
     if (b.trim()) items.push({text: b.trim()});
     if (text) items.push({text});
     // 🧑 2026-12-26 "never let this happen again": the core says whose audio goes with this reply; the list kept here mixed replies, and a clip that failed after the reply had ended was gone
-    for (const u of unheard) { if (blobs.has(u)) items.push({blob: blobs.get(u)}); else log('vc', `the audio of speech ${u} is not here any more`); blobs.delete(u); }
+    items.push(...audioItems(unheard));
     unheard = [];
     if (!items.length) return;
     ctx.sendLocal(text || '…', items, topic);
@@ -156,6 +161,13 @@ export function createVoiceControl(ctx) {
       case 'draft': if (act.text) { lastText = act.text; if (closing) showClosing(); else setDraft([base.trim(), act.text].filter(Boolean).join(' ')); saveOpen(); } else { lastText = ''; restoreBase = true; saveOpen(); } break;
       case 'heard': { const el = document.getElementById('heard'); if (el) { el.textContent = '\u200e' + act.text.slice(-200); clearTimeout(el._t); el._t = setTimeout(() => { el.textContent = ''; }, 8000); } break; }
       case 'unheard': unheard = act.utts; log('vc', `could not be transcribed: the audio of speech ${unheard.join(', ')} goes with the reply`); break;
+      // 🧑 2026-12-19 "things get sent to the wrong thread": late speech of a reply sent by hand goes to the thread that reply went to; the box shown now is not touched
+      case 'send_late': {
+        const items = [...(act.text ? [{text: act.text}] : []), ...audioItems(act.utts)];
+        log('vc', `late speech of a reply sent by hand goes to ${act.thread || 'the thread shown'}`);
+        if (items.length) ctx.sendLate(act.text || '…', items, act.thread || undefined);
+        break;
+      }
       case 'send': {
         // 🧑 2026-12-19 "things get sent to the wrong thread": a reply whose end word was heard in another thread (the human clicked away while it was transcribed) goes there,
         // with the draft that thread had; the box shown now is not touched
@@ -169,6 +181,7 @@ export function createVoiceControl(ctx) {
       case 'switch_back': ctx.switchBack(); break;
       case 'switch_next': ctx.switchNextUnread(act.text); break;
       case 'navigate': ctx.navigate(act.nav); break;
+      case 'autoplay': ctx.setAutoplay(act.text === '1', 'voice'); break;
       case 'upload_log': ctx.sendLog('voice command').then(r => vs(TAG.logDone, '', r?.ok ? 1 : 0)); break;   // a failure is said by the core, in its one sound queue
       case 'notify': { const t = act.prompt.key === 'ignored' ? tr('vc.ignored', {heard: act.prompt.args[0]}) : act.prompt.key === 'unrecognized' ? tr('vc.unrecognizedToast', {heard: act.prompt.args[0]}) : act.prompt.key === 'no_conn' ? tr('vc.noConnToast') : ''; if (t) toast(t); break; }
       case 'start_timer': clearTimeout(timers.get(act.timer)); timers.set(act.timer, setTimeout(() => vs(TAG.timer, '', act.timer), act.ms)); break;
@@ -226,7 +239,7 @@ export function createVoiceControl(ctx) {
     const tone = () => { if (currentSound !== id) return; log('audio', `spoken ${prompt?.key ?? 'announce'} not played: notice tone instead`); recorder.beep('notice'); done(EARCON_NOTES.notice.length * EARCON_NOTE_S * 1000 + 150); };
     if (!text) { tone(); return; }
     recorder.muteFor(2500 + text.length * 70, true);
-    player.say(text).then(ms => { if (!ms) { tone(); return; } recorder.muteFor(ms, true); done(ms + 150); }, tone);
+    player.say(text, announce ? () => vs(TAG.announceReady, announce) : undefined).then(ms => { if (!ms) { tone(); return; } recorder.muteFor(ms, true); done(ms + 150); }, tone);
   }
   const say = text => { if (text) player.say(text); };
 
@@ -452,7 +465,7 @@ export function createVoiceControl(ctx) {
   }
   async function setVoiceControl(on, save = true) {
     if (on) ctx.turn.take();
-    voiceControl = on; voiceListening = on; if (save) store.set('voice2-vc', on); vs(TAG.voiceOn, '', on ? 1 : 0);
+    voiceControl = on; voiceListening = on; ctx.reportLoading?.(); if (save) store.set('voice2-vc', on); vs(TAG.voiceOn, '', on ? 1 : 0);
     $('set-voice').checked = on; vcUi();
     if (!on) { recorder.listen(false); kwsSpotter.unload(); return; }
     if (kwsEnabled()) loadKws(); else log('kws', 'on-device start word is OFF in Settings: start words take the server path (slower)');

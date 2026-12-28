@@ -1,5 +1,5 @@
 /** Interface language: a small message catalog (en, zh), `t(key, params)`, and DOM helpers. The voice keywords and command grammar are English in both languages. */
-import {store} from './store.mjs?v=c4feb7a02f';
+import {store} from './store.mjs?v=115bd27e31';
 
 export const LANG_KEY = 'voice2-lang';
 const LANGS = ['en', 'zh'];
@@ -52,13 +52,13 @@ const en = {
   'media.title': 'Voice', 'media.artist': 'Agent', 'media.album': 'Zulip voice',
   // toasts and banners
   'toast.markedRead': 'Marked read', 'toast.tapListen': 'Tap to listen', 'toast.tapListenN': 'Tap to listen ({n} unread)', 'toast.end': 'End of messages',
-  'toast.noAgentMsgs': 'No agent messages here', 'toast.noEarlier': 'No earlier messages', 'toast.loadingAudio': 'Loading audio…', 'toast.waitConn': 'Waiting for the connection…', 'toast.otherTabHas': 'Not listening here: another tab of this app speaks or listens. Press listen to take over.', 'toast.otherTab': 'Another tab of this app took over. Press play or listen to go on here.', 'toast.heldInput': 'Not playing while you are giving input', 'toast.nothingNew': 'Nothing new to play here', 'urgent.banner': 'Urgent · {topic}: {text}', 'urgent.notify': 'Urgent: {topic}', 'urgent.say': 'Urgent message from {topic}.',
+  'toast.noAgentMsgs': 'No agent messages here', 'toast.noEarlier': 'No earlier messages', 'toast.loadingAudio': 'Loading audio…', 'toast.waitConn': 'Waiting for the connection…', 'toast.otherTabHas': 'Not listening here: another tab of this app speaks or listens. Press listen to take over.', 'toast.otherTab': 'Another tab of this app took over. Press play or listen to go on here.', 'toast.heldInput': 'Not playing while you are giving input', 'toast.nothingNew': 'Nothing new to play here', 'toast.autoplayHeld': 'New messages; autoplay is off', 'toast.autoplayOn': 'Autoplay on', 'toast.autoplayOff': 'Autoplay off', 'urgent.banner': 'Urgent · {topic}: {text}', 'urgent.notify': 'Urgent: {topic}', 'urgent.say': 'Urgent message from {topic}.',
   'toast.stillLoading': 'Still trying to load audio…', 'toast.nothingRead': 'Nothing to read',
   'banner.waitAudio': 'Waiting for audio ({error}). Retrying by itself…', 'banner.resume': 'Tap to resume audio',
   'toast.noOther': 'No other agent', 'toast.noUnreadElsewhere': 'No unread messages elsewhere: next agent in the list', 'toast.noPrev': 'No previous agent',
   'toast.notFound': 'Agent “{name}” not found', 'toast.switched': 'Switched to {name}', 'toast.back': 'Back',
-  'toast.uploading': p => `Uploading ${p.n} file${p.n > 1 ? 's' : ''}…`, 'toast.uploadFailed': 'Upload failed: {name} ({error})',
-  'toast.attached1': 'File attached: tap send', 'toast.attachedN': 'Files attached: tap send', 'toast.noUnreadHere': 'No unread messages here',
+  'toast.uploadFailed': 'Upload failed: {name} ({error})', 'photo.retry': 'Upload {name} again', 'photo.remove': 'Remove {name}', 'photo.tooBig': 'Too big (at most {mb} MB each): {names}.', 'photo.empty': 'Nothing in it, not added: {names}.', 'photo.tooMany': 'At most {max} files in a message: {n} not added.',
+  'photo.skipped': 'Of a folder only pictures are added; other files left out: {n}.', 'photo.none': 'No pictures found.', 'photo.follow': 'Files still uploading: {n}. They are sent by themselves when ready; keep this page open.', 'photo.lost': 'Not uploaded before the page closed, please add again: {names}.', 'photo.path': 'This browser gave only the place of the file, not the file. Use the paperclip.', 'toast.noUnreadHere': 'No unread messages here',
   'toast.cancelled': 'Reply cancelled', 'toast.nothingRecognised': 'Nothing was recognised in that recording',
   'toast.copied': 'Copied', 'toast.selectAll': 'Select-all done; use Copy in the menu', 'toast.sent': 'Sent to server', 'toast.sendFailed': 'Send failed',
   'banner.update': 'New version available but it could not start in place. Tap to reload.', 'toast.rateDelay': 'Zulip is rate limiting: sending is delayed ({s}s). Nothing is lost.',
@@ -137,13 +137,13 @@ const zh = {
   'ago.now': '刚刚', 'ago.m': '{n}分钟', 'ago.h': '{n}小时', 'ago.d': '{n}天',
   'media.title': '语音', 'media.artist': '智能体', 'media.album': 'Zulip 语音',
   'toast.markedRead': '已标为已读', 'toast.tapListen': '点按开始收听', 'toast.tapListenN': '点按开始收听（{n} 条未读）', 'toast.end': '消息已读完',
-  'toast.noAgentMsgs': '这里没有智能体的消息', 'toast.noEarlier': '没有更早的消息', 'toast.loadingAudio': '正在加载音频…', 'toast.waitConn': '正在等待连接…', 'toast.otherTabHas': '这里没有聆听：本应用的另一个标签页正在播放或聆听。按聆听即可接管。', 'toast.otherTab': '本应用的另一个标签页已接管。要在这里继续，请按播放或聆听。', 'toast.heldInput': '你正在输入，暂不播放', 'toast.nothingNew': '这里没有新内容可播放', 'urgent.banner': '紧急 · {topic}：{text}', 'urgent.notify': '紧急：{topic}', 'urgent.say': '{topic} 发来紧急消息。',
+  'toast.noAgentMsgs': '这里没有智能体的消息', 'toast.noEarlier': '没有更早的消息', 'toast.loadingAudio': '正在加载音频…', 'toast.waitConn': '正在等待连接…', 'toast.otherTabHas': '这里没有聆听：本应用的另一个标签页正在播放或聆听。按聆听即可接管。', 'toast.otherTab': '本应用的另一个标签页已接管。要在这里继续，请按播放或聆听。', 'toast.heldInput': '你正在输入，暂不播放', 'toast.nothingNew': '这里没有新内容可播放', 'toast.autoplayHeld': '有新消息；自动播放已关闭', 'toast.autoplayOn': '自动播放已开启', 'toast.autoplayOff': '自动播放已关闭', 'urgent.banner': '紧急 · {topic}：{text}', 'urgent.notify': '紧急：{topic}', 'urgent.say': '{topic} 发来紧急消息。',
   'toast.stillLoading': '仍在尝试加载音频…', 'toast.nothingRead': '没有可朗读的内容',
   'banner.waitAudio': '正在等待音频（{error}）。将自动重试…', 'banner.resume': '点按恢复音频',
   'toast.noOther': '没有其他智能体', 'toast.noUnreadElsewhere': '其他地方没有未读消息：切换到列表中的下一个智能体', 'toast.noPrev': '没有上一个智能体',
   'toast.notFound': '找不到智能体“{name}”', 'toast.switched': '已切换到 {name}', 'toast.back': '返回',
-  'toast.uploading': p => `正在上传 ${p.n} 个文件…`, 'toast.uploadFailed': '上传失败：{name}（{error}）',
-  'toast.attached1': '文件已添加：点按发送', 'toast.attachedN': '文件已添加：点按发送', 'toast.noUnreadHere': '这里没有未读消息',
+  'toast.uploadFailed': '上传失败：{name}（{error}）', 'photo.retry': '重新上传 {name}', 'photo.remove': '移除 {name}', 'photo.tooBig': '文件太大（每个最多 {mb} MB）：{names}。', 'photo.empty': '空文件，未添加：{names}。', 'photo.tooMany': '一条消息最多 {max} 个文件，有 {n} 个未添加。',
+  'photo.skipped': '文件夹里只添加照片，其他 {n} 个文件未添加。', 'photo.none': '没有找到照片。', 'photo.follow': '还有 {n} 个文件正在上传，传完会自动发出，请不要关闭页面。', 'photo.lost': '页面关闭前没有传完，请重新添加：{names}。', 'photo.path': '浏览器只给出了文件的位置，没有给出文件本身。请点回形针按钮选择照片。', 'toast.noUnreadHere': '这里没有未读消息',
   'toast.cancelled': '回复已取消', 'toast.nothingRecognised': '这段录音中没有识别到内容',
   'toast.copied': '已复制', 'toast.selectAll': '已全选；请使用菜单中的复制', 'toast.sent': '已发送到服务器', 'toast.sendFailed': '发送失败',
   'banner.update': '有新版本，但无法原地启动。点按重新加载。', 'toast.rateDelay': 'Zulip 正在限制请求频率：发送延迟（{s} 秒）。不会丢失内容。',
