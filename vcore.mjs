@@ -110,8 +110,8 @@ export function createPlan(core) {
       return {queue: pairs(out, 'Q '), markHand: line('H'), markHeard: line('D'), clearPos: /^C$/m.test(out), resumed: /^R$/m.test(out)};
     },
     /** A skip: `{kind: 'to', msgId, idx} | 'end' | 'noEarlier' | 'nothing'`. */
-    jump(msgs, {whole = false, dir = 1, playedMs = 0, from = null, burst = false, noRestart = false, heard = null, anchor = null}) {
-      const out = run(`J ${whole ? 1 : 0} ${dir} ${Math.round(playedMs)} ${at(from)} ${burst ? 1 : 0} ${noRestart ? 1 : 0} ${at(heard)} ${num(anchor)}`, msgs), f = out.split(' ');
+    jump(msgs, {whole = false, dir = 1, from = null, burst = false, noRestart = false, heard = null, anchor = null}) {
+      const out = run(`J ${whole ? 1 : 0} ${dir} 0 ${at(from)} ${burst ? 1 : 0} ${noRestart ? 1 : 0} ${at(heard)} ${num(anchor)}`, msgs), f = out.split(' ');
       return f[0] === 'To' ? {kind: 'to', msgId: +f[1], idx: +f[2]} : {kind: {End: 'end', NoEarlier: 'noEarlier'}[f[0]] ?? 'nothing'};
     },
   };
@@ -208,7 +208,7 @@ export const pace = core => ({
   heardDone: (pausedMs, startMs, endMs) => core.pace_heard_done(pausedMs, startMs, endMs) === 1,
   resumeSeek: (seekMs, pausedMs, endMs) => core.pace_resume_seek(seekMs, pausedMs, endMs),
   /** Of a batch of `total` chunks, how many go in the first request; `cold`: nothing plays and the human waits for the first (it goes alone, the rest right behind). */
-  first: (total, cold) => core.pace_first(total, cold ? 1 : 0),
+  first: (total, cold, second) => core.pace_first(total, cold ? 1 : second ? 2 : 0),
   /** Where a chunk's audio comes from: `seen` {serviceFits, serviceLoaded, localFits, localLoaded, localEngine, inFlight} -> 'service' | 'local' | 'join' | 'request'. */
   source: seen => ['service', 'local', 'join', 'request'][core.pace_source(SOURCE_BITS.reduce((b, k, i) => b | (seen[k] ? 1 << i : 0), 0))],
   /** What to load ahead: `keys[i]` names the bundle of the i-th chunk from the playing one on (0: none); the positions to load. */

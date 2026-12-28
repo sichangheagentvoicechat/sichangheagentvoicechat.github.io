@@ -3,8 +3,8 @@
  * Loaded lazily when voice control turns on; assets live in the hashed `kws-<hash>/` directory written by `build.mjs`.
  * The detector hears the microphone directly, so a start word pauses playback with no upload and no server round trip.
  */
-import {parseBpe, encodeBpe} from './bpe.mjs?v=a98e127025';
-import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=a98e127025';
+import {parseBpe, encodeBpe} from './bpe.mjs?v=3f1ac7d07b';
+import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=3f1ac7d07b';
 const KWS_BASE = '../../kws-ef85e572bb/';   // build.mjs rewrites this to the hashed asset directory
 const THRESHOLD = 0.25;   // tuned in research-kws: 41/42 clips, no false hit in 35 minutes of agent speech
 
@@ -125,7 +125,7 @@ export function createKeywordSpotter({log, onHits = () => {}}) {
      * Command window: a second spotter listening for exactly `phrases` (`{tag, text, threshold?}`), tokenised here, built in the worker. Rebuilt only when the list changes.
      * Resolves to the milliseconds the (re)build took in the worker (0 when nothing changed); the page is never blocked, and the old spotter listens until the new one exists.
      */
-    async setCommands(phrases) {
+    async setCommands(phrases, retry = true) {
       if (!ready || !bpe) return 0;
       const key = commandKey(phrases);
       if (key === cmdKey) return 0;
@@ -144,7 +144,8 @@ export function createKeywordSpotter({log, onHits = () => {}}) {
         nw.postMessage({type: 'init', ...base});
       });
       if (pendingWorker === nw) pendingWorker = null;
-      if (mine !== cmdBuild || ms < 0) { nw.terminate(); if (ms < 0) cmdKey = ''; return 0; }   // unloaded or rebuilt again meanwhile, or failed
+      if (mine !== cmdBuild) { nw.terminate(); return 0; }   // unloaded or rebuilt again meanwhile
+      if (ms < 0) { nw.terminate(); cmdKey = ''; return retry ? this.setCommands(phrases, false) : 0; }   // WebKit crashed one once as it was built (web-tests 2026-12-27): once more, in a new worker
       nw.onmessage = onMessage; cmdWorker?.terminate(); cmdWorker = nw;
       cmdReady = !!lines; building = {ms, at: performance.now()};
       log('kws', `command spotter: ${phrases.length} phrases built in ${ms}ms (in its own worker; hits were not held up)`);

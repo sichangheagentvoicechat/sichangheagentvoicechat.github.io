@@ -2,7 +2,7 @@
  * Pure text logic shared by the browser client and the relay. Message chunking and speech text are the Rust core's (`core/src/chunk.rs`, one implementation for the web app,
  * the relay's pre-render and nvim_zulip); this file calls it: `useCore(core)` (the page's `loadCore()`, or `loadNodeCore()` in Node) before any chunking.
  */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=3f1ac7d07b';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=115bd27e31';
 
 /** U+2029 PARAGRAPH SEPARATOR, appended to the speech of a paragraph's last chunk; speech_clean.split_paragraph_mark and wtts read it. */
 export const PARAGRAPH_END = '\u2029';
@@ -117,10 +117,10 @@ export function speechText(text) { return ask(text, (p, n) => core.msg_speech(p,
 /**
  * Chunks of one message in reading order: `{block, text, speech, idx}`.
  * `idx` numbers spoken chunks (stable request key); `speech` is empty for unspoken ones (`idx` -1).
- * `body` is the message without its title line (`parseAgentMessage`); `localSpeech`: the first chunk is split short.
+ * `body` is the message without its title line (`parseAgentMessage`). The first chunk is split short, so that its speech is made soon.
  */
-export function messageChunks(body, localSpeech = false) {
-  const {blocks, chunks} = chunked(body, localSpeech ? FIRST_SHORT : 0);
+export function messageChunks(body) {
+  const {blocks, chunks} = chunked(body, FIRST_SHORT);
   return {blocks, chunks};
 }
 

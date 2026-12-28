@@ -5,11 +5,11 @@
 const RS = '\x1e', US = '\x1f', GS = '\x1d';
 const enc = new TextEncoder(), dec = new TextDecoder();
 
-export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29, here: 30, joined: 31};
+export const TAG = {config: 0, topics: 1, voiceOn: 2, dictating: 3, keyword: 4, onset: 5, partial: 6, final: 7, failed: 8, chunkStarted: 9, chunkEnded: 10, message: 11, thread: 12, tap: 13, timer: 14, soundDone: 15, urgent: 16, segment: 17, threads: 18, logDone: 19, cue: 20, waiting: 21, announce: 22, clipEnd: 23, deleted: 26, loading: 27, connection: 28, queueEnd: 29, here: 30, joined: 31, unheard: 34, announceReady: 36};
 export const CONN = {live: 0, retrying: 1, offline: 2};
 export const KW = {ATTENTION: 0, POTATO: 1, TORNADO: 2, TOMATO: 3};
 export const TIMERS = ['empty', 'end', 'command', 'choice', 'verify', 'pulse', 'play_ack', 'replace', 'loading'];   // by id (`timer_of` in ffi.rs); the shell runs any id it is given
-export const STATE = {session: 1, command: 2, suspended: 4, choice: 8, held: 16, sound: 32, replacing: 64, tail: 128};
+export const STATE = {session: 1, command: 2, suspended: 4, choice: 8, held: 16, sound: 32, replacing: 64, tail: 128, unfinished: 256};
 
 /** A prompt as `{key, args}` from its wire form `key GS arg GS arg ...`. */
 const prompt = field => { const [key, ...args] = field.split(GS); return key === 'many' ? {key, args: args.join(GS).split('\x1c').map(prompt)} : {key, args}; };
@@ -21,9 +21,11 @@ function parse(out) {
       switch (f[0]) {
         case 'sound': return {kind: 'sound', id: Number(f[1]), earcon: f[2] === 'earcon' ? f[3] : null, say: f[2] === 'say' ? prompt(f[3]) : null, announce: f[2] === 'announce' ? f[3] : null, waiting: f[2] === 'waiting', urgent: f[2] === 'urgent' ? {topic: f[3], speak: f[4] === '1'} : null};
         case 'send': return {kind: 'send', text: f[1], thread: f[2] ?? ''};   // the thread the reply goes to (empty: the one shown)
-        case 'draft': case 'heard': case 'switch': case 'switch_next': case 'log': return {kind: f[0], text: f[1]};
+        case 'draft': case 'heard': case 'switch': case 'switch_next': case 'autoplay': case 'log': return {kind: f[0], text: f[1]};
         case 'navigate': return {kind: 'navigate', nav: {dir: Number(f[1]), count: Number(f[2]), whole: f[3] === '1', unread: f[4] === '1', restart: f[5] === '1', end: f[6] === '1'}};
         case 'warm': return {kind: 'warm', names: f.slice(1)};
+        case 'send_late': return {kind: 'send_late', thread: f[1], text: f[2] ?? '', utts: f.slice(3).map(Number)};   // speech of a reply sent by hand, for the thread that reply went to
+        case 'unheard': return {kind: 'unheard', utts: f.slice(1).map(Number)};
         case 'read_from': return {kind: 'read_from', id: Number(f[1]), chunk: Number(f[2])};
         case 'notify': return {kind: 'notify', prompt: prompt(f[1])};
         case 'start_timer': return {kind: 'start_timer', timer: Number(f[1]), ms: Number(f[2])};
@@ -245,6 +247,8 @@ export const appPolicy = core => {
     },
     /** A new agent message in the thread shown (`app_arrival`): 'nothing' | 'heard' | 'later' | 'banner' | 'append' | 'start'. */
     arrival: c => ARRIVAL[core.app_arrival(ARRIVAL_BITS.reduce((b, k, i) => b | (c[k] ? 1 << i : 0), 0))],
+    /** What follows a switch (`app_after_switch`), asked with autoplay off: 'held' (something would play) | 'nothingHeld' | 'quiet' (a reply is open). */
+    afterSwitch: ({blocked, resume, unread}) => ['quiet', '', '', '', 'held', 'nothingHeld'][core.app_after_switch((blocked ? 2 : 0) | (resume ? 4 : 0) | (unread ? 8 : 0))],
     /** A start-word clip with or without an on-device keyword: 'upload' | 'check' | 'drop' (`app_start_clip`). */
     startClip: ({noHit, waiting, emptyGrace, peak = 0}, speechMs, checksLastMin) => ['upload', 'check', 'drop'][core.app_start_clip((noHit ? 1 : 0) | (waiting ? 2 : 0) | (emptyGrace ? 4 : 0), speechMs, checksLastMin, peak)],
     sendNow: (hasContent, wasPlaying) => THEN[core.dict_send_now(hasContent ? 1 : 0, wasPlaying ? 1 : 0)],

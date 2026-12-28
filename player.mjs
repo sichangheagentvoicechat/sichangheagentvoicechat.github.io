@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=3f1ac7d07b';
-import {pace as createPace} from './vcore.mjs?v=3f1ac7d07b';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=3f1ac7d07b';
+import {speechLang} from './i18n.mjs?v=115bd27e31';
+import {pace as createPace} from './vcore.mjs?v=115bd27e31';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=115bd27e31';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -129,8 +129,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     // 🧑 2026-12-19 "Sometimes the web app takes forever to. Play a play playback." (wait 651421901:0: tts-back +24699ms for 4 chunks in one request, work=24127): the relay renders a
     // request's chunks one after another and answers once, so the first sound waited for the whole batch. The chunk the human waits for now goes alone, the rest right behind it in a
     // second request (posted after it, so the relay starts on it first): first audio after one chunk's rendering, one extra request per cold start, nothing rendered twice.
-    const k = pace.first(group.length, status !== 'playing');   // the core's split (`pace::first_request`)
-    const parts = k < group.length ? [group.slice(0, k), group.slice(k)] : [group];
+    const parts = [];   // the core's split (`pace::first_request`)
+    for (let at = 0; at < group.length; at += parts.at(-1).length) parts.push(group.slice(at, at + pace.first(group.length - at, at === 0 && status !== 'playing', group[at].idx === 1)));
     // 🧑 2026-12-22 after "next message" the loading sound played ~16 s: the two POSTs raced, the look-ahead reached the relay first and was rendered whole before the
     // chunk waited for (relay queued=15538ms). Look-ahead (the second part, or anything asked for while the reading plays) is marked so: the relay renders it after.
     const sent = parts.map((g, i) => sendBatch(g, i > 0 || status === 'playing'));
@@ -155,7 +155,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     const it = items[i];
     if (!it || bundleOf(it)) return;
     const list = covering(it);
-    if (!list.length || list.some(b => !b.ahead || b.from === b.to)) return;
+    if (!list.length || list.some(b => !b.ahead)) return;
     log('audio', `chunk ${it.msgId}:${it.idx} is waited for inside a look-ahead request: asked for alone`);
     sendBatch([it], false, ':now');
     clips.delete(i);   // the look-ahead's answer alone was awaited there
