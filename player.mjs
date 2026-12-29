@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=b196195976';
-import {pace as createPace} from './vcore.mjs?v=b196195976';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=b196195976';
+import {speechLang} from './i18n.mjs?v=8ea7ae1dd7';
+import {pace as createPace} from './vcore.mjs?v=8ea7ae1dd7';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=8ea7ae1dd7';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -197,7 +197,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         if (ms) { await new Promise(r => setTimeout(r, ms)); continue; }
         const list = warmQueue.shift(), first = list[0], key = `${first.msgId}:${first.idx}`;
         if (bundleOf(first)) continue;
-        const r = await oneAtATime(() => voice.ttsBatch(list.map(x => x.text), {ahead: true}));
+        const r = await oneAtATime(() => voice.ttsBatch(list.map(x => x.text), {warm: true}));
         if (!r.ok) { warmedKeys.delete(key); continue; }
         localParts.set(key, {...r.clip, messageId: first.msgId, firstIdx: first.idx});
         warmed.push(key);
@@ -548,7 +548,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       let r, u;
       try {
         const hit = sayCache.get(spoken);
-        r = hit ? {ok: true, clip: hit} : await voice.ttsBatch([spoken]);
+        r = hit ? {ok: true, clip: hit} : await voice.ttsBatch([spoken], {prompt: true});
         if (!r.ok) return local();
         u = await voice.clipUrl(r.clip, URL_FRESH_MS);
       } finally { making--; }
@@ -564,7 +564,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     async warmSay(texts) {
       for (const t of texts.map(x => x.replace(/[_-]/g, ' '))) {
         if (sayCache.has(t) || navigator.onLine === false) continue;
-        const r = await oneAtATime(() => voice.ttsBatch([t], {ahead: true}));
+        const r = await oneAtATime(() => voice.ttsBatch([t], {warm: true, prompt: true}));
         if (r.ok) sayCache.set(t, r.clip);
       }
     },
