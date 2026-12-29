@@ -1,5 +1,5 @@
 /** Read state: the core decides what is read and when the flag request goes out (`../core/src/read.rs`); this page tells it facts, shows read what it says and sends exactly its requests. */
-import {READ, createReadState} from './vcore.mjs?v=9c6e8c7c7b';
+import {READ, createReadState} from './vcore.mjs?v=b196195976';
 const KEY = 'voice2-readq';
 
 export function createReads({zulip, model, store, onChange, core}) {
