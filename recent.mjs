@@ -1,6 +1,6 @@
 /**
  * Recent voice (setting "Keep recent voice"): a rolling recording of the open microphone, so a sent log comes with the last few minutes of audio
- * and the human can hear what the app heard. 🧑 2026-12-15 "a rolling record, which drops older stuff. Do not take too much disk space ... at least five minutes."
+ * and the human can hear what the app heard. It keeps a rolling five minutes or more and drops older audio, to save disk space.
  * The page records independent segments (a MediaRecorder restarted every SEGMENT_MS, each playable alone) while the microphone is open; how many
  * of the oldest to drop, and whether a log uploads them (not on cellular), are the core's (`../core/src/recent.rs`, `rc_*`). Segments live in memory only.
  */

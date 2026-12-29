@@ -1,14 +1,14 @@
 /** Client of the voice service (`service/protocol.md`): STT, TTS, ping through the relay channel. Results arrive via `onMessage`. */
 
-import {t} from './i18n.mjs?v=2bcaf59351';
-import {clipSeconds} from './recorder.mjs?v=2bcaf59351';
+import {t} from './i18n.mjs?v=e2bb60de28';
+import {clipSeconds} from './recorder.mjs?v=e2bb60de28';
 const LOG_ENCODED_MAX = 8500;   // the encoded text of one part: the request message around it must stay under Zulip's 10000 characters
 const LOG_PART_CHARS = 9000, LOG_MAX_CHARS = 18000;   // the newest two parts: a whole log was 6 posts, and the voice command "send log" can be said several times
 const URL_TTL_MS = 50000;
 const PREPARED_TTL_MS = 6 * 3600000;
 const newId = prefix => prefix + '_' + Array.from(crypto.getRandomValues(new Uint8Array(9)), b => b.toString(16).padStart(2, '0')).join('');
 
-const MAX_PARTS_SENT = 30;   // the relay's own cap is 40 parts per `send` and it answers a request over it with nothing (a 54-part reply stayed "Sending..." for ever on 2026-12-08)
+const MAX_PARTS_SENT = 30;   // the relay's own cap is 40 parts per `send` and it answers a request over it with nothing (a longer reply stayed "Sending..." for ever)
 /** At most `MAX_PARTS_SENT` parts: finished transcripts next to each other become one text piece (clips still to transcribe stay apart, they are the relay's to join in order). */
 export function packParts(items) {
   if (items.length <= MAX_PARTS_SENT) return items;
@@ -29,7 +29,7 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
   /** Feed every event message; consumes this service's results. */
   /** `arrivedMs` is the result's server time, so backfilled clips' expired signed URLs get re-minted. */
   function onMessage(message) {
-    if (message.stream_id !== cfg.relayStreamId || message.sender_id === cfg.humanId) return;   // results come from whichever bot runs the relay (voice-relay-bot since 28 Nov, a-bot before)
+    if (message.stream_id !== cfg.relayStreamId || message.sender_id === cfg.humanId) return;   // results come from whichever bot runs the relay
     let body;
     try { body = JSON.parse(message.content); } catch { return; }
     if (body?.voice !== 1 || body.op !== 'result') return;
@@ -56,7 +56,7 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
   }
 
   /** Results this client missed (posted while its event queue was being re-registered, or an event that never came): reads the newest relay messages and hands them to `onMessage`.
-   * 🧑 2026-12-10 (via voice_m1): one guest re-sent the same log part 67 times; the relay had posted every result, the client never saw them. */
+   * Else a client re-sends the same log part over and over: the relay posts every result, and the client never sees them. */
   let catchingUp = null;
   function catchUp() {
     if (!pending.size || catchingUp) return catchingUp;
@@ -98,8 +98,8 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
     log('relay', `${op} ${id} timeout after ${Math.round(performance.now() - sentMs)}ms${lateMs ? `; a late result is still taken for ${Math.round(lateMs / 1000)} s` : ''}`);
     const failed = {ok: false, error: t('err.timeout', {op}), timedOut: true};
     if (!lateMs) return failed;
-    // 🧑 2026-12-18 "the web app takes forever to play" (log 03:08:18): the relay's answer to a TTS request (20 s of contended GPU) reached the phone 1 s after the 25 s timeout, was dropped,
-    // and the same 5 chunks were rendered again from scratch (another 23 s). A late result is now still used.
+    // So that playback does not take very long: the relay's answer to a TTS request (20 s of contended GPU) reached the phone just after the 25 s timeout, was dropped,
+    // and the same 5 chunks were rendered again from scratch (as long again). A late result is now still used.
     failed.late = new Promise(resolve => {
       pending.set(id, body => resolve(done(body, true)));
       setTimeout(() => { if (pending.has(id)) catchUp(); }, Math.min(5000, lateMs / 2));
@@ -198,7 +198,7 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
   async function sendLog(label, text, from = 0) {
     if (zulip.rateLimitedForMs()) return {ok: false, error: t('err.rateLimited'), done: from};   // a log is the biggest request there is: never while limited
     if (logInFlight) return logInFlight;
-    // 🧑 2026-12-02 "send log does nothing" (no log reached the relay after 20:34Z): a part of 9000 characters, JSON-escaped (every quote and newline doubles), went past Zulip's 10000-character
+    // Sending a log must work: a part of 9000 characters, JSON-escaped (every quote and newline doubles), went past Zulip's 10000-character
     // message limit, so every log failed. Parts are cut by their encoded size now.
     const tail = text.slice(-LOG_MAX_CHARS), parts = [];
     for (let at = 0; at < tail.length;) {
@@ -207,7 +207,7 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
       parts.push(tail.slice(at, end)); at = end;
     }
     logInFlight = (async () => {
-      // 🧑 2026-12-10 (via voice_m1): one guest sent the same 'unsent' part 1/3 67 times: a failed log was re-sent from part 1 each time. `done` is the number of
+      // A client once sent the same 'unsent' part 1/3 many times: a failed log was re-sent from part 1 each time. `done` is the number of
       // parts delivered, so a retry resumes after them (`from`) and never re-sends a delivered part.
       for (let i = from; i < parts.length; i++) {   // numbered parts, appended by the service in order
         const r = await request('log', {label: parts.length > 1 ? `${label} part ${i + 1}/${parts.length}` : label, text: parts[i]}, 30000);
@@ -218,7 +218,7 @@ export function createVoice({zulip, cfg, log, onDelay, onPosted, onPostFailed}) 
     return logInFlight;
   }
 
-  /** 🧑 "if the user sends a log ... record recent voice": uploads `blob` (the tar of recent voice) and logs it with `text`; the relay keeps it beside `client.log`. */
+  /** Records recent voice with a log: uploads `blob` (the tar of recent voice) and logs it with `text`; the relay keeps it beside `client.log`. */
   async function sendRecent(label, text, blob) {
     const form = new FormData(); form.append('file', blob, `recent-voice-${Date.now()}.tar`);
     const up = await zulip.call('POST', 'user_uploads', form, {timeoutMs: 60000});

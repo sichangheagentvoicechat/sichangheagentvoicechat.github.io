@@ -2,7 +2,7 @@
  * Pure text logic shared by the browser client and the relay. Message chunking and speech text are the Rust core's (`core/src/chunk.rs`, one implementation for the web app,
  * the relay's pre-render and nvim_zulip); this file calls it: `useCore(core)` (the page's `loadCore()`, or `loadNodeCore()` in Node) before any chunking.
  */
-import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=2bcaf59351';
+import {P as ZH_PINYIN, A as ZH_ALT} from './zhpinyin.mjs?v=e2bb60de28';
 
 /** U+2029 PARAGRAPH SEPARATOR, appended to the speech of a paragraph's last chunk; speech_clean.split_paragraph_mark and wtts read it. */
 export const PARAGRAPH_END = '\u2029';
@@ -193,7 +193,7 @@ export function leadingControlCount(name, words) {
   }
 }
 
-/** Domain words for reply dictation (the speech model's context prompt): the assistant, model and tool names this household says a lot. */
+/** Domain words for reply dictation (the speech model's context prompt): the assistant, model and tool names heard often in dictation. */
 export const DOMAIN_PROMPT = 'Claude, Codex, Haiku, Sonnet, Opus, quota, Zulip, nvim, Neovim, agent, topic, GPU, GitHub, Anthropic, OpenAI';
 /** The same hint for the Chinese interface language: the product names stay in Latin letters, the common nouns are Chinese. At most 200 characters (the relay's limit). */
 export const DOMAIN_PROMPT_ZH = 'Claude, Codex, Haiku, Sonnet, Opus, Zulip, nvim, Neovim, GPU, GitHub, Anthropic, OpenAI, 智能体, 配额, 主题, 模型';
@@ -208,7 +208,7 @@ export function soundsLikeWord(word, parts) {
 }
 
 /** The last word of a reply that the on-device spotter just confirmed as the end word: a clipped start of it ("Tomat" for "tomato") is within 2 edits of its sound key. */
-// 🧑 "The system picked up garbage" (log 2026-11-22): "... by tomorrow." lost its real last word "tomorrow", which sounds close to the end word. Real words are never dropped.
+// A real last word that sounds close to the end word was once cut off as a clipped end word. Real words are never dropped.
 const NOT_CLIPPED = new Set(['tomorrow', 'tomorrows', 'tomatoes']);
 export function looksLikeClippedEndWord(word) { if (NOT_CLIPPED.has(word.toLowerCase().replace(/[^a-z]/g, ''))) return false; const k = soundKey(word); return k.length >= 5 && distance(k, CONTROL.tomato.key) <= 2; }
 
@@ -218,10 +218,10 @@ const COMMAND_VOCAB = new Set('attention potato tornado katana tomato macaroni b
  * `texts` (one transcript per clip, in order) -> `{text, discard}`. Rules: a transcript containing the cancel word ("bamboo", phonetic: "Rambo") discards everything; "cancel"/"never mind"
  * as the last utterance discards everything; in each clip the command word and all that follows it is dropped; stray end words go; a reply made only of control words is empty.
  */
-/** Chinese hearings of the start word "attention" by the server's recognizer (2026-11-30 logs: 二天神). */
+/** Chinese hearings of the start word "attention" by the server's recognizer. */
 export const START_ZH = /^(二天神|二天身|爱天神|阿天神|额天神|艾天神|阿腾神|二腾神)[。.,，!！、]*/;
 const syllables = w => (soundKey(w).match(/a/g) ?? []).length;
-/** `w` (lowercase letters) is the cancel word: only itself (the core's `is_cancel_word`). 🧑 2026-12-26 "cancellation words should be strict": "pollute" sounded like "potato" and the reply was thrown away. */
+/** `w` (lowercase letters) is the cancel word: only itself (the core's `is_cancel_word`). Strict: a word that merely sounds like it must not throw a reply away. */
 export const isCancelWord = (w, cancel) => !!w && w === cancel;
 /** `w` is the command word: itself, or a sound-alike with the same number of syllables (the core's `is_command_word`). */
 export function isCommandWord(w, command) { return !!w && (w === command || (soundsLikeWord(command, [w]) && syllables(w) === syllables(command))); }
@@ -230,10 +230,10 @@ export function assembleReply(texts, {cancelWord = ROLE_TOKEN.cancel, commandWor
   const parts = [];
   for (const raw of texts) {
     const words = tokens(raw ?? '');
-    // 🧑 2026-12-22 "it says reply was cancelled ... fix this bug forever": "we turned a bit off" was taken for the cancel word and the whole reply thrown away. The core's rule (`is_cancel_word`): only the word itself
+    // Ordinary speech must never be taken for the cancel word, which throws the whole reply away. The core's rule (`is_cancel_word`): only the word itself
     if (words.some(w => isCancelWord(flat(w), cancelWord))) return {text: '', discard: true, why: 'cancel word'};
     if (words.some(w => soundsLikeWord('kangaroo', [flat(w)]))) return {text: '', discard: true, why: 'retired end word (command speech)'};   // "kangaroo" no longer ends a reply: hearing it (Cangaroo, Canguro) means control speech, so nothing is sent
-    // 🧑 2026-11-30 "the start word being included in the message and being included as Chinese, 二天神": a leading start word (or its Chinese hearing) is never reply text
+    // A leading start word (or its Chinese hearing) is never reply text
     if (!parts.length) { while (words.length && START_ZH.test(words[0])) { const rest = words[0].replace(START_ZH, ''); if (rest) { words[0] = rest; break; } words.shift(); } const c = leadingControlCount('attention', words); if (c) words.splice(0, c); }
     const at = words.findIndex(w => isCommandWord(flat(w), commandWord));
     const kept = stripTrailingControl(removeControlWords(stripTrailingControl(at >= 0 ? words.slice(0, at) : words, 'tomato', ['over'])), 'kangaroo');
@@ -242,7 +242,7 @@ export function assembleReply(texts, {cancelWord = ROLE_TOKEN.cancel, commandWor
   const last = (parts.at(-1) ?? '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (/^(cancel|cancel that|never mind|scratch that|forget it)$/.test(last) || /(^| )(cancel that|never mind)$/.test(last)) return {text: '', discard: true, why: 'cancel as the last utterance'};
   const text = parts.join(' ').trim();
-  // 🧑 got a voice message that was only "。": punctuation left after the Chinese control words were removed is not a reply
+  // A message of only "。" is possible: punctuation left after the Chinese control words were removed is not a reply
   const content = tokens(text).filter(w => /[\p{L}\p{N}]/u.test(w));
   if (!content.length || content.every(w => COMMAND_VOCAB.has(flat(w)))) return {text: '', discard: false, why: 'only control words'};
   return {text: text.replace(/^[\s\p{P}]+/u, ''), discard: false};   // punctuation left in front by a removed start word ("。It's not…")
@@ -250,9 +250,9 @@ export function assembleReply(texts, {cancelWord = ROLE_TOKEN.cancel, commandWor
 
 
 // ---- Chinese control words ----
-// 🧑 "switching to 中文 uses the Chinese defaults (启动口令/发布指令/发射完毕/全部作废)". In Chinese, a control word is matched by sound (toneless pinyin, any reading of a
+// The Chinese UI has its own default control words (启动口令/发布指令/发射完毕/全部作废). In Chinese, a control word is matched by sound (toneless pinyin, any reading of a
 // polyphone), then replaced by its role's internal token, so the rest of the voice logic (written for "attention"/"potato"/"tomato"/"tornado") works unchanged.
-// 🧑 2026-12-23 "I guess it makes sense to swap" the command and cancel words: the spotter misses "potato" 4 times in 10 and "tornado" 1 in 8, and the command word is said far more often.
+// The command and cancel words are assigned this way because the spotter misses "potato" 4 times in 10 and "tornado" 1 in 8, and the command word is said far more often.
 export const ROLE_TOKEN = {start: 'attention', command: 'tornado', end: 'tomato', cancel: 'potato'};
 export const ZH_DEFAULTS = {start: '启动口令', command: '发布指令', end: '发射完毕', cancel: '全部作废'};
 export const hasHan = t => /[\u3400-\u9fff]/.test(t ?? '');
@@ -273,7 +273,7 @@ export function replaceZhWord(text, word, token) {
   const chars = [...text], out = [];
   for (let i = 0; i < chars.length;) {
     // match want[] against the next Han characters, skipping spaces and punctuation between them
-    let j = i, n = 0;   // every syllable must match (🧑 on allowing one misheard syllable: "Don't.")
+    let j = i, n = 0;   // every syllable must match (not even one misheard syllable is allowed)
     if (hasHan(chars[i])) {
       while (j < chars.length && n < want.length) {
         if (hasHan(chars[j])) { if (!(ZH_ALL.get(chars[j]) ?? new Set([chars[j]])).has(want[n])) break; n++; j++; }

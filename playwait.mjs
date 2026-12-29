@@ -1,8 +1,8 @@
 /**
  * How long the human waited for audio: from the player wanting a clip (status `loading`) to it playing, split into where the time went.
- * 🧑 2026-12-18 "Sometimes the web app takes forever to ... play a playback. I think we should just embed something in the client side that reports these things automatically."
+ * Slow playback is measured and reported by the client itself.
  * The `lat playback` line counts from the message's server time, so it also holds the time the message waited behind others and the time the human talked
- * (143 s on 2026-12-18 19:33 was mostly that); this one counts only the wait for audio, and `activeMs` leaves out the time playback was held for the human.
+ * (often most of it); this one counts only the wait for audio, and `activeMs` leaves out the time playback was held for the human.
  */
 export const SLOW_MS = 8000;   // active wait for audio that makes a report
 export const REPORT_GAP_MS = 600000;   // at most one automatic report per 10 minutes

@@ -1,5 +1,5 @@
 /**
- * 🧑 2026-12-18 "there should be a panel in the web app that allows people to just choose those as options. Like buttons to click. and optionally attach a message":
+ * A panel of buttons for choosing an agent-control keyword, with an optional message attached:
  * the agent-control keywords (interrupt, status, replace, terminate, for_manager). The list is `amh keywords --json`, which the relay runs on its host
  * (`keywords` request, `service/protocol.md`); nothing here is hard-coded. A guest's relay answers an empty list, so a guest sees no panel and no help.
  * Pure helpers (message text) plus the DOM for the panel and the help section.

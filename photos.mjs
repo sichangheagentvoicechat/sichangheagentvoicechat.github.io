@@ -1,6 +1,6 @@
 /**
  * Files added to a message, by the paperclip or by dragging them in: uploaded with the viewer's own key, shown as previews above the box until the message is sent.
- * Asked by a guest, 2026-12-26 "尽快帮我设定对话时可以拖入多张照片的功能": their dragged folder had arrived as nothing but its path.
+ * A dragged folder must add its pictures, not only its path.
  * The text never waits for a file: files still uploading at the send follow in a message of their own.
  */
 export const MAX_FILES = 30, MAX_BYTES = 50e6;   // `amh mail guest-files` gives an agent files up to 50 MB

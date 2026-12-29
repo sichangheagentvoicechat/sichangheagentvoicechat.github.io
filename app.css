@@ -9,7 +9,7 @@
   :root { --bg: #000; --fg: #ececf0; --muted: #8e9199; --line: #26272b; --panel: #17181b; --accent: #4c8dff; --mine: #1d2a44; --hl: #4a4220; --danger: #ff6b6b; }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-/* 🧑 "Your thread switching UI on the web can be scrolled left and right. It should not be able to scroll horizontally." */
+/* The thread switcher must never scroll sideways. */
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overscroll-behavior: none; overflow-x: hidden; }
 body { position: fixed; inset: 0; }
 [hidden] { display: none !important; }
@@ -194,11 +194,11 @@ html.picker-open, html.picker-open body { position: fixed; inset: 0; width: 100%
 #mode-banner[data-mode='input'] { background: #1f7a4d; }
 #mode-banner[data-mode='command'] { background: #8a4b0f; }
 #mode-banner b { margin-right: 4px; }
-/* 🧑 "Your agent switching window can still be scrolled left and right. Fix that.": nothing in the picker may be wider than the screen, and it only scrolls up and down */
+/* Nothing in the picker may be wider than the screen: it scrolls up and down only. */
 #picker, #picker .sheet, #picker #topics { overflow-x: hidden; max-width: 100vw; touch-action: pan-y; }
 #picker .sheet > *, #picker #topics li { min-width: 0; max-width: 100%; box-sizing: border-box; }
 #picker #topics .name { overflow-wrap: anywhere; padding-right: 36px; }
-/* 🧑 "That interface should also have the search bar at the bottom. And elements. Arranged to go bottom up.": the search row sits at the bottom, the first agent right above it, later ones further up */
+/* The search row sits at the bottom of the picker, the first agent right above it, later ones further up. */
 #picker .sheet { flex-direction: column-reverse; }
 #picker #topics { display: flex; flex-direction: column-reverse; }
 #picker #topics li { flex-shrink: 0; }
@@ -224,7 +224,7 @@ button.busy::after { content: ''; position: absolute; inset: -3px; border-radius
 #urgent[hidden] { display: none; }
 #urgent-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 🧑 wide screens: the agent picker is a docked, hideable sidebar on the left (>= 900px, see SIDE_MIN_PX in app.mjs) */
+/* Wide screens: the agent picker is a docked, hideable sidebar on the left (>= 900px, see SIDE_MIN_PX in app.mjs) */
 html.side #agent { display: none; }   /* the sidebar is the agent selector */
 html.side #app { margin-left: 320px; }
 html.side #picker { position: fixed; inset: 0 auto 0 0; width: 320px; max-width: 320px; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border-right: 1px solid var(--line); background: var(--panel); z-index: 5; }
@@ -232,7 +232,7 @@ html.side #picker .sheet { height: 100%; max-height: none; flex-direction: colum
 html.side #picker #topics { flex-direction: column; overflow-y: auto; flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; }
 html.side #picker #topics li[aria-current] { background: var(--bg); box-shadow: inset 3px 0 0 var(--accent); }
 
-/* 🧑 2026-12-14 live preview of what the microphone heard (core `heard` action) */
+/* Live preview of what the microphone heard (core `heard` action) */
 #heard { position: absolute; left: 8px; right: 8px; bottom: 100%; font-size: 12px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; pointer-events: none; z-index: 8; }
 
 /* agent keywords panel (keywords.mjs) */

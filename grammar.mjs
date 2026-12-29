@@ -3,7 +3,7 @@
 export const LONG_SILENCE_DEFAULT_S = 20;   // the end word is the main end signal; a short silence cut replies off while the user was still thinking
 export const SWITCH_MIN_SCORE = 0.8;
 
-// keeps Chinese characters: dropping them made an all-Chinese piece look empty, and it was wiped from the reply (🧑 log 2026-11-29 02:04)
+// keeps Chinese characters: dropping them made an all-Chinese piece look empty, and it was wiped from the reply
 export const normalize = t => t.toLowerCase().replace(/[^a-z0-9\u3400-\u9fff ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 export function editDistance(a, b) {
@@ -24,7 +24,7 @@ export function tokenScore(query, name) {
   const cover = ns.filter(n => qs.some(q => same(q, n))).length / ns.length;
   return matched === 1 ? 0.7 + 0.3 * cover : matched * 0.7;
 }
-/** `topics` (`{name, maxId}`) ranked by how well they match `query` ("terminal viz" finds terminal_viz); all, in the given order, when the query is empty. */
+/** `topics` (`{name, maxId}`) ranked by how well they match `query` ("weather viz" finds weather_viz); all, in the given order, when the query is empty. */
 export function rankTopics(topics, query) {
   const q = normalize(query), qFlat = q.replace(/ /g, '');
   if (!qFlat) return topics.map(t => ({t, score: 1}));
@@ -33,7 +33,7 @@ export function rankTopics(topics, query) {
     const score = ts >= 0.85 ? ts : flat === qFlat ? 1 : flat.includes(qFlat) ? 0.9 : q.split(' ').every(w => name.includes(w)) ? 0.8 : 1 - editDistance(flat.slice(0, qFlat.length + 2), qFlat) / Math.max(qFlat.length, 1);
     return {t, score};
   }).filter(x => x.score >= 0.4).sort((a, b) => b.score - a.score || b.t.maxId - a.t.maxId).filter((x, _, all) => {
-    // 🧑 "If I say switch to paper writeup, it shouldn't give me the option of urgent paper writeup, because otherwise I would just say urgent paper":
+    // A name said without "urgent" must not also offer the urgent thread of the same name:
     // an urgent-channel thread is a candidate only when "urgent" was said, or when nothing else matches
     if (!/^urgent · /.test(x.t.name) || /\burgent\b|紧急/.test(query)) return true;
     return !all.some(y => !/^urgent · /.test(y.t.name));
@@ -46,17 +46,17 @@ const SPOKEN_EXPANSIONS = {mgr: 'manager', impl: 'implementation', cfg: 'config'
 /** How an agent name is said: underscores and dashes become spaces, abbreviations are spelled out ("human_mgr" -> "human manager"). */
 export const spokenName = topic => normalize(topic.replace(/[_-]/g, ' ')).split(' ').filter(Boolean).map(w => SPOKEN_EXPANSIONS[w] ?? w).join(' ');
 
-// ---- On-device command phrases (command mode only). The study (research-kws/trig/cmdstudy.py) found only these reliable: "switch to <agent>" (78-98% hit, no confusions, 0 false accepts in 4.9 h),
+// ---- On-device command phrases (command mode only). The study found only these reliable: "switch to <agent>" (78-98% hit, no confusions, 0 false accepts in 4.9 h),
 // "cancel" (98%), "stop" (82%). next/back/skip/again/play/yes/no and number chains are confused with each other, so the server transcript stays their path. ----
 const LOCAL_CMD_THRESHOLD = 0.3;
 /** Keyword-spotter phrases for command mode, given the raw topic names (most recent first). */
 export function commandPhrases(topics) {
-  const names = topics.map(spokenName).filter(n => /[a-z]/.test(n));   // 🧑 2026-12-02: "switch to 聊天" (no Latin piece to tell it apart) fired on every command; Chinese names take the server path
+  const names = topics.map(spokenName).filter(n => /[a-z]/.test(n));   // the phrase for an all-Chinese name (no Latin piece to tell it apart) fired on every command; Chinese names take the server path
   const unique = [...new Set(names)].filter(n => !names.some(o => o !== n && o.startsWith(n + ' ')));   // "alpha" is left out while "alpha beta" exists: it would fire first
-  // no on-device 'stop': it fired on 'stock' in 'switch to stock loss swap' (🧑 2026-11-30); stop/pause come from the transcript
+  // no on-device 'stop': it fired on a thread name with a similar-sounding word in it; stop/pause come from the transcript
   const fixed = [['CANCEL', 'cancel'], ['POSITIVE', 'positive'], ['NEGATIVE', 'negative'], ['NUMBER_ONE', 'number one'], ['NUMBER_TWO', 'number two'], ['NUMBER_THREE', 'number three']];
   return [...fixed.map(([tag, text]) => ({tag, text, threshold: LOCAL_CMD_THRESHOLD})),
-    // 🧑 2026-12-03 (log 00:17: a 1.2 s rebuild blocked the page right after the command word): the on-device phrase list never depends on the agent names, so the spotter is built once, at load,
+    // A rebuild blocks the page for about a second, right after the command word: the on-device phrase list never depends on the agent names, so the spotter is built once, at load,
     // and never again while voice control listens. "Switch to NAME" is read from the transcript.
     ...[].map(n => ({tag: 'SWITCH_TO_' + n.toUpperCase().replace(/[^A-Z0-9]+/g, '_'), text: 'switch to ' + n, threshold: LOCAL_CMD_THRESHOLD, say: 'switch to ' + n}))];
 }

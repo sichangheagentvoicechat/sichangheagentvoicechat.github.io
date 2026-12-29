@@ -1,8 +1,8 @@
 /** Zulip REST client and a self-healing event-queue loop. All failures are returned, never thrown. */
 
-import {t} from './i18n.mjs?v=2bcaf59351';
-import {createGate} from './gate.mjs?v=2bcaf59351';
-export const PAGE_CALLS_PER_MIN = 100;   // 🧑 "never hit rate limit whatsoever": the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
+import {t} from './i18n.mjs?v=e2bb60de28';
+import {createGate} from './gate.mjs?v=e2bb60de28';
+export const PAGE_CALLS_PER_MIN = 100;   // Never reaching the rate limit: the page's hard share of the human key's 200/min (relay 20, Neovim and others the rest)
 const sleepMs = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Waits until the Rust core's call cap (`ratecap.rs`, Verus-checked) grants a start. */
@@ -18,9 +18,9 @@ async function take(core, h) {
 export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(...a)) {
   const authorization = 'Basic ' + btoa(String.fromCharCode(...new TextEncoder().encode(email + ':' + key)));
   const gate = createGate();
-  const rate = loadCore().then(core => ({core, h: core.rate_new(PAGE_CALLS_PER_MIN, PAGE_CALLS_PER_MIN / 2, 60000)}));   // every call waits for a slot: the page alone never starts more than PAGE_CALLS_PER_MIN per minute   // 🧑 "exhausting. The rate limit": the one place that knows about a 429; calls made while it is closed never leave the page
+  const rate = loadCore().then(core => ({core, h: core.rate_new(PAGE_CALLS_PER_MIN, PAGE_CALLS_PER_MIN / 2, 60000)}));   // every call waits for a slot: the page alone never starts more than PAGE_CALLS_PER_MIN per minute   // the one place that knows about a 429; calls made while it is closed never leave the page
   let totalCalls = 0, remaining = null, remainingAtMs = 0;   // X-RateLimit-Remaining of the last answer (when the browser lets the page read it)
-  let down = false, downCtl = new AbortController();   // 🧑 "it kind of freezes when it says reconnecting ... anything that needs a server is not actually performed": while the event loop is down, calls fail at once and in-flight ones are cut
+  let down = false, downCtl = new AbortController();   // An outage must not freeze the app: while the event loop is down, calls fail at once and in-flight ones are cut
   const callTimes = [];   // start times of API calls in the last minute, for the budget display and tests
   async function call(method, path, fields = {}, {timeoutMs = 15000, signal} = {}) {
     const started = performance.now();
@@ -39,7 +39,7 @@ export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(.
     const merged = AbortSignal.any([timeout, ...(signal ? [signal] : []), ...(cut ? [cut] : [])]);
     let response;
     try {
-      // 🧑 "the app is stuck after Wi-Fi is out and is switched to 5G ... until I refreshed": iOS Safari left a fetch on the dead Wi-Fi socket pending for 330 s
+      // Else the app stays stuck after a network change until a reload: iOS Safari left a fetch on the dead Wi-Fi socket pending for minutes
       // despite abort(), so the poll loop never moved on. The race rejects as soon as the signal fires; the abandoned fetch is ignored.
       const aborted = new Promise((_, reject) => { if (merged.aborted) reject(merged.reason); else merged.addEventListener('abort', () => reject(merged.reason), {once: true}); });
       response = await Promise.race([fetchFn(`${site}/api/v1/${path}${method === 'GET' && [...body].length ? '?' + body : ''}`, {method, headers: {Authorization: authorization}, body: method === 'GET' ? undefined : body, signal: merged, redirect: 'error'}), aborted]);
@@ -77,7 +77,7 @@ export function createZulip({site, email, key}, log, fetchFn = (...a) => fetch(.
 const compiled = {};
 const compile = url => WebAssembly.compileStreaming(fetch(url)).catch(e => { delete compiled[url.href]; throw e; });
 /** Loads the Rust core (`../core`, built to WASM by build.mjs); one instance per connection. */
-export async function loadCore(url = new URL('./voice_core.wasm?v=2bcaf59351', import.meta.url)) {
+export async function loadCore(url = new URL('./voice_core.wasm?v=e2bb60de28', import.meta.url)) {
   if (url.protocol === 'file:') {   // Node (unit tests): the cargo output that build.mjs makes
     const {readFile} = await import('node:fs/promises');
     return (await WebAssembly.instantiate(await readFile(new URL('../core/target/wasm32-unknown-unknown/release/voice_core.wasm', import.meta.url)))).instance.exports;
@@ -118,7 +118,7 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     feed(2, r.data.last_event_id);
   }
   /** Loads the state behind a new queue while its events are already asked for. Events change that state, so they wait for it, in order; `onEarly(event)` takes (true) those that do not.
-   * Web log 2026-12-27 06:25: the first poll waited 12 s for the history, and speech and keywords the relay had long answered were read up to 11 s late. */
+   * Else the first poll waits for the history, and speech and keywords the relay had long answered are read many seconds late. */
   let loading = Promise.resolve(), nLoading = 0;
   const waiting = [];
   function init(resync) {
@@ -155,13 +155,13 @@ export function createEvents({core, zulip, log, eventTypes, onInit, onEvent, onS
     else feed(7);
   }
   /** The page just posted a message whose event must come by this connection: a poll open since before the post that has not returned `ECHO_MS` later is dead, and is asked again at once.
-   * (web log 2026-12-26 04:03: the network dropped a poll silently; its timeout came after 65 s, and until then transcripts were read back only 8 s late.) */
+   * (the network can drop a poll silently; its timeout comes after about a minute, and until then transcripts are read back late.) */
   const ECHO_MS = 3000;
   function posted() {
     const poll = pollStartMs;
     if (poll) setTimeout(() => { if (running && pollStartMs === poll) kick(`no event for ${ECHO_MS / 1000}s after a post: the poll is dead`); }, ECHO_MS);
   }
-  /** A post begun at `atMs` failed on the network: a poll open since before it probably died with it (web log 2026-12-26 23:28: ready-made speech unseen for 9 s more). A living poll loses nothing by asking again. */
+  /** A post begun at `atMs` failed on the network: a poll open since before it probably died with it (else ready-made speech stays unseen longer). A living poll loses nothing by asking again. */
   function postFailed(atMs) {
     if (running && pollStartMs && pollStartMs <= atMs) kick('a post failed on the network: the poll may be dead');
   }

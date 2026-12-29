@@ -1,7 +1,7 @@
 /** Manual dictation from the composer's microphone button: clips are transcribed into the draft; "send" goes at once (unfinished clips as audio). */
-import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=2bcaf59351';
-import {t, getLang} from './i18n.mjs?v=2bcaf59351';
-import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=2bcaf59351';
+import {DOMAIN_PROMPT, DOMAIN_PROMPT_ZH} from './text.mjs?v=e2bb60de28';
+import {t, getLang} from './i18n.mjs?v=e2bb60de28';
+import {$, toast, showBanner, hideBanner} from './chrome.mjs?v=e2bb60de28';
 
 /** ctx: {policy (`../core/src/app.rs`: the draft text, when it is finished, what follows, the retry delay), log, player, voice, recorder(), draft, autosize(), saveDraft(), voiceDown(), isLive(), resumeAfterPause(), maybeAutoplay(), send(), sendLocal(text, items)} */
 export function createDictation(ctx) {
@@ -29,7 +29,7 @@ export function createDictation(ctx) {
     setRecordingUi(true); $('send').disabled = false;
     $('composer').classList.add('warming'); draft.placeholder = t('dict.starting');   // not ready yet: the first moments of speech would be cut off
     const r = await ctx.recorder().start();
-    if (mine.handedOver) return;   // swapped out while the microphone was starting: the next version records and owns the page now (2026-12-27: this one saw a failed start and switched the recording display off)
+    if (mine.handedOver) return;   // swapped out while the microphone was starting: the next version records and owns the page now (else this one sees a failed start and switches the recording display off)
     if (r.ok && dict === mine) {
       const flowing = await ctx.recorder().whenFlowing();
       if (mine.handedOver) return;

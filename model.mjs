@@ -1,5 +1,5 @@
 /** Conversation state (pure data, no DOM, no network): messages per topic, unread, play queues. */
-import {parseAgentMessage, messageChunks} from './text.mjs?v=2bcaf59351';
+import {parseAgentMessage, messageChunks} from './text.mjs?v=e2bb60de28';
 
 const parsedCache = new WeakMap();
 
@@ -26,8 +26,7 @@ export function createModel({botId, humanId}) {
   const topics = new Map(); let priorities = {}, closed = new Set(), keep = () => false;
   const loaded = new Set();
   const unreadIds = new Map();   // topic -> ids the server listed as unread at registration, kept current by flag events (counts for topics whose history is not loaded)
-  // Every sender but the human is an agent: each machine posts with its own bot (oak's bot was shown as the human's).
-  // 🧑 "The voice app displays oak messages as mine"
+  // Every sender but the human is an agent: each machine posts with its own bot (another machine's bot was shown as the human's).
   const isAgent = m => humanId != null ? m.sender_id !== humanId : m.sender_id === botId;
   const topicInfo = name => { let t = topics.get(name); if (!t) { t = {name, maxId: 0, unread: 0}; topics.set(name, t); } return t; };
 
@@ -40,8 +39,8 @@ export function createModel({botId, humanId}) {
       if (!map) { map = new Map(); byTopic.set(message.subject, map); }
       if (map.has(message.id)) { const old = map.get(message.id); if (message.flags && !authoritativeSkip) old.flags = [...message.flags]; return false; }   // the server's flags win over a cached copy
       map.set(message.id, message);
-      // 🧑 "switch next does not go to the urgent agents": a new unread agent message in a thread whose history is not loaded did not count as unread,
-      // so that thread did not sort into the unread groups (log 2026-11-30 21:03: urgent · memo_kh skipped for pb_support)
+      // Else switching next misses urgent agents: a new unread agent message in a thread whose history is not loaded does not count as unread,
+      // so that thread does not sort into the unread groups
       if (isAgent(message) && !message.flags?.includes('read') && !loaded.has(message.subject)) { if (!unreadIds.has(message.subject)) unreadIds.set(message.subject, new Set()); unreadIds.get(message.subject).add(message.id); }
       const t = topicInfo(message.subject);
       t.maxId = Math.max(t.maxId, message.id);
@@ -80,13 +79,13 @@ export function createModel({botId, humanId}) {
     setUnreadIds(map) { unreadIds.clear(); for (const [t, ids] of map) unreadIds.set(t, new Set(ids)); },
     /** Human-manager priorities (topic -> number or null; lower = first, unset last). */
     setPriorities(map) { priorities = map ?? {}; },
-    /** 🧑 "I'm still seeing old threads on the web interface, and agent switching also gives them as options": closed tasks' topics are hidden unless they have unread messages or `keepFn(name)` (the open topic). */
+    /** Old threads are not listed or offered for switching: closed tasks' topics are hidden unless they have unread messages or `keepFn(name)` (the open topic). */
     setClosed(names, keepFn) { closed = new Set(names ?? []); if (keepFn) keep = keepFn; },
-    /** The open threads; `all`: the retired ones too (🧑 2026-12-25 "we should have two separate lists"). Only an explicit close retires one, never its age. */
+    /** The open threads; `all`: the retired ones too (shown as a separate list). Only an explicit close retires one, never its age. */
     topics(all = false) {
       const tier = t => t.unread > 0 ? (/^urgent · /.test(t.name) ? 0 : 1) : 2;   // unread urgent-channel threads (keys are "channel · topic"), other unread, read
       for (const t of topics.values()) { if (loaded.has(t.name)) t.unread = this.unreadAgentMessages(t.name).length; else if (unreadIds.has(t.name)) t.unread = unreadIds.get(t.name).size; }
-      return this.allTopics().filter(t => all || !closed.has(t.name) || t.unread > 0 || keep(t.name)).sort((a, b) => tier(a) - tier(b));   // 🧑 "clients should sort unread threads above read ones": stable, so each group keeps priority-then-newest
+      return this.allTopics().filter(t => all || !closed.has(t.name) || t.unread > 0 || keep(t.name)).sort((a, b) => tier(a) - tier(b));   // Unread threads sort above read ones; stable, so each group keeps priority-then-newest
     },
     /** The thread list with what the core needs to order it (`rank_threads`): unread count, priority, closed, urgent channel. */
     threads() { this.topics(); return this.allTopics().map(t => ({name: t.name, maxId: t.maxId ?? 0, unread: t.unread ?? 0, prio: priorities[t.name], closed: closed.has(t.name), urgent: /^urgent · /.test(t.name)})); },

@@ -3,13 +3,13 @@
  * Loaded lazily when voice control turns on; assets live in the hashed `kws-<hash>/` directory written by `build.mjs`.
  * The detector hears the microphone directly, so a start word pauses playback with no upload and no server round trip.
  */
-import {parseBpe, encodeBpe} from './bpe.mjs?v=2bcaf59351';
-import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=2bcaf59351';
-const KWS_BASE = './kws-ef85e572bb/';   // build.mjs rewrites this to the hashed asset directory
+import {parseBpe, encodeBpe} from './bpe.mjs?v=e2bb60de28';
+import {zhKwsTokens, hasHan, ROLE_TOKEN} from './text.mjs?v=e2bb60de28';
+const KWS_BASE = './kws-5b2ebd62a8/';   // build.mjs rewrites this to the hashed asset directory
 const THRESHOLD = 0.25;   // tuned in research-kws: 41/42 clips, no false hit in 35 minutes of agent speech
 
 /** A spotter over the loaded model with `keywords` (one `PIECES [:boost] [#threshold] @TAG` per line). */
-// 🧑 "stored models, clear-cache/delete-model buttons": model files are kept in Cache Storage (one entry per hashed URL), so they download once per version
+// Stored models (with buttons to clear the cache or delete a model): model files are kept in Cache Storage (one entry per hashed URL), so they download once per version
 export const MODEL_CACHE = 'voice-models';
 async function cachedBytes(url) {
   let cache = null;
@@ -42,7 +42,7 @@ export async function deleteModels(lang = null) {
 const BUILT_IN = {attention: '▁AT T ENT ION', tomato: '▁TO MA T O', potato: '▁PO T AT O #0.15 :2.0', tornado: '▁TO R N AD O'};
 const ROLES = ['start', 'end', 'command', 'cancel'], roleTag = role => ROLE_TOKEN[role].toUpperCase();
 /** Keyword lines for `words` (role -> word): English uses the tuned built-in lines for the default words; Chinese words become pinyin tokens
- * (research-kws/zh/candidates.md: threshold 0.15, boost 2.0, zero false hits in 5.3 h). Words the model cannot spell go the server path. */
+ * (threshold 0.15, boost 2.0, zero false hits in 5.3 h). Words the model cannot spell go the server path. */
 function keywordLines(lang, words, bpe) {
   if (lang === 'en') {
     return ROLES.map(role => {
@@ -145,7 +145,7 @@ export function createKeywordSpotter({log, onHits = () => {}}) {
       });
       if (pendingWorker === nw) pendingWorker = null;
       if (mine !== cmdBuild) { nw.terminate(); return 0; }   // unloaded or rebuilt again meanwhile
-      if (ms < 0) { nw.terminate(); cmdKey = ''; return retry ? this.setCommands(phrases, false) : 0; }   // WebKit crashed one once as it was built (web-tests 2026-12-27): once more, in a new worker
+      if (ms < 0) { nw.terminate(); cmdKey = ''; return retry ? this.setCommands(phrases, false) : 0; }   // WebKit crashed one once as it was built (seen in web-tests): once more, in a new worker
       nw.onmessage = onMessage; cmdWorker?.terminate(); cmdWorker = nw;
       cmdReady = !!lines; building = {ms, at: performance.now()};
       log('kws', `command spotter: ${phrases.length} phrases built in ${ms}ms (in its own worker; hits were not held up)`);

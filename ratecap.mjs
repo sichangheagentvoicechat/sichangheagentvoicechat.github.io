@@ -1,6 +1,6 @@
 /**
  * Hard cap on Zulip calls per key: at most `cap` calls start in any 60 s window (Zulip allows 200 per key per minute).
- * 🧑 "make it so that there's never a chance that the web app hits the rate limit ever": every call of a key must pass `take()`,
+ * The web app must never be able to reach the rate limit: every call of a key must pass `take()`,
  * which waits for a free slot instead of sending, so the key's owner alone can never exceed `cap`.
  * Low-priority calls (cleanup, optional refreshes) may only use `lowCap` slots, so they never delay replies.
  * Shared by the page (zulip.mjs) and the relay (service/relay.mjs).

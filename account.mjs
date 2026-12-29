@@ -1,7 +1,7 @@
 /** The stored Zulip account: login from a pasted zuliprc, discovery of channel and agent ids, muting the relay channel. */
-import {t} from './i18n.mjs?v=2bcaf59351';
-import {createZulip} from './zulip.mjs?v=2bcaf59351';
-import {$} from './chrome.mjs?v=2bcaf59351';
+import {t} from './i18n.mjs?v=e2bb60de28';
+import {createZulip} from './zulip.mjs?v=e2bb60de28';
+import {$} from './chrome.mjs?v=e2bb60de28';
 
 export const ACCOUNT_KEY = 'zulip-voice-account';
 
@@ -56,7 +56,7 @@ export async function ensureRelayMuted(zulip, relayStreamId, store, log) {
   const subs = await zulip.call('GET', 'users/me/subscriptions');
   const sub = subs.data?.subscriptions.find(s => s.stream_id === relayStreamId);
   if (!sub) { log('app', 'relay channel not subscribed'); return false; }
-  // 🧑 "I'm still getting push&email notification for the ping channel and email for stt"
+  // The relay channel must cause no push or email notifications (ping and stt posts).
   // Posting auto-follows a topic, and followed topics notify even in a muted channel; muting each relay topic stops that.
   if (!store.get('voice2-relay-topics-muted-3', false)) {
     const muted = await Promise.all(['ping', 'stt', 'tts', 'log', 'ack', 'send', 'result', 'keywords'].map(topic => zulip.call('POST', 'user_topics', {stream_id: relayStreamId, topic, visibility_policy: 1})));

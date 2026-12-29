@@ -3,25 +3,25 @@
  * Raw PCM through an AudioWorklet avoids MediaRecorder, whose chunks are not independently decodable and which is flaky on iOS.
  * Clips without speech are dropped.
  */
-import {t} from './i18n.mjs?v=2bcaf59351';
+import {t} from './i18n.mjs?v=e2bb60de28';
 const TARGET_HZ = 16000;
 const MAX_CLIP_S = 10;
 const PAUSE_MS = 700;
 const REPLY_PAUSE_MS = 1100, REPLY_MAX_CLIP_S = 30;   // a spoken reply (voice control) is cut into fewer, longer clips: fewer uploads and transcriptions
-// 🧑 2026-12-25 "Latency for switching agents is too high": a command clip waits REPLY_PAUSE_MS for more speech; its transcription starts after this much silence already, so the wait and the recognizer overlap
+// To cut the latency of switching agents: a command clip waits REPLY_PAUSE_MS for more speech; its transcription starts after this much silence already, so the wait and the recognizer overlap
 const COMMAND_EARLY_MS = 450;
 const LISTEN_PAUSE_MS = 250;   // a start-word clip ends sooner: the command is one short word
 // Input mode (a spoken reply) keeps ONE growing piece instead of cutting at every pause: the recognizer does better with long context.
 // The wait after the end word is the time to transcribe the open piece (whole piece, re-sent each time), so the piece length is set by processing time: pieceSchedule(msPerAudioS) gives the longest piece that
-// transcribes within PIECE_TARGET_MS (measured from the relay's stt work times; 0.1 s per second of speech measured 2026-11-26 gives 10 s), clamped to 6..20 s. The piece ends at the first pause after 80% of it (`pieceEnds`).
+// transcribes within PIECE_TARGET_MS (measured from the relay's stt work times; 0.1 s per second of speech as measured gives 10 s), clamped to 6..20 s. The piece ends at the first pause after 80% of it (`pieceEnds`).
 // Refreshes only keep the displayed text live and cost Zulip calls (about 3 per send): one per half piece, a pause also sends it after at least one such gap.
 export const PIECE_TARGET_MS = 1000, PIECE_MIN_S = 6, PIECE_MAX_CAP_S = 20, PIECE_SILENCE_KEEP_MS = 1500, PIECE_PAUSE_MS = 700;
 export function pieceSchedule(msPerAudioS = 100, tight = false) {
-  const maxS = tight ? PIECE_MAX_CAP_S : Math.min(PIECE_MAX_CAP_S, Math.max(PIECE_MIN_S, Math.round(PIECE_TARGET_MS / Math.max(1, msPerAudioS))));   // 🧑 "grow pieces": when Zulip calls are scarce, pieces are the longest allowed and refreshed half as often
+  const maxS = tight ? PIECE_MAX_CAP_S : Math.min(PIECE_MAX_CAP_S, Math.max(PIECE_MIN_S, Math.round(PIECE_TARGET_MS / Math.max(1, msPerAudioS))));   // Pieces grow: when Zulip calls are scarce, pieces are the longest allowed and refreshed half as often
   return {maxS, softS: Math.round(maxS * 0.8), refreshMs: Math.max(5000, maxS * 500) * (tight ? 2 : 1)};
 }
-/** Whether the open piece ends now. Web log 2026-12-22 17:28, 23:21: with a slow recognizer (`maxS` 6) pieces were cut at 6016 ms mid-sentence, and the recognizer ends each piece
- * with a full stop ("closed when the post?" "Starts"). Only a pause ends a piece; speech without one is cut at the cap. */
+/** Whether the open piece ends now. With a slow recognizer (a small `maxS`) pieces cut at the cap end mid-sentence, and the recognizer ends each piece
+ * with a full stop. Only a pause ends a piece; speech without one is cut at the cap. */
 /** Clips made by `resampleToWav` (a 46-byte header, then one byte per sample) as one recording. */
 export async function joinWavs(blobs) {
   const bufs = await Promise.all(blobs.map(b => b.arrayBuffer())), size = bufs.reduce((n, b) => n + b.byteLength - 46, 0);
@@ -31,7 +31,7 @@ export async function joinWavs(blobs) {
 export const pieceEnds = (sched, clipMs, silentMs) => clipMs >= PIECE_MAX_CAP_S * 1000 || (clipMs >= sched.softS * 1000 && silentMs >= PIECE_PAUSE_MS);
 const MIN_SPEECH_MS = 250;
 const PREROLL_MS = 300;
-// 🧑 2026-12-03 (iPhone log 00:17: 1623 of 2396 near misses ended at a level of 0.004-0.008 with the noise floor at 0.000): iOS voice processing leaves speech this quiet, and a floor of 0.008 cut it off.
+// Most near misses on an iPhone ended at a level of 0.004-0.008 with the noise floor at zero: iOS voice processing leaves speech this quiet, and a floor of 0.008 cut it off.
 const MIN_LEVEL = 0.004;     // lowered from 0.012 and the margin from 3x to 2.5x: a false trigger is harmless now (the start word gates everything)
 const NOISE_MARGIN = 2.5;
 const BACKOFF_MARGIN = 5;   // after repeated empty results the room is noisy: only clearly louder speech may start a clip
@@ -39,8 +39,8 @@ const BARGE_MS = 180;
 const EARLY_ONSET_MS = 60;   // speech this long restarts the keyword spotters (cheap; no clip)
 const LISTEN_PREROLL_MS = 1200;
 const ANSWER_PREROLL_MS = 6000, ANSWER_MIN_MS = 250;   // speech over the question "Which agent?"
-const REPLY_PREROLL_MS = 2500;   // 🧑 2026-11-30 'switch back' heard as 'back': "potato, switch back" said straight through the chime; its first word was over 1.2 s before the clip began
-export const EARCON_NOTE_S = 0.1;   // 🧑 2026-12-23 "notification sounds should be as fast as possible to not mask. Things I would say." (0.14 before; the same in nvim_zulip)
+const REPLY_PREROLL_MS = 2500;   // A command said straight through the chime lost its first word, which was over 1.2 s before the clip began
+export const EARCON_NOTE_S = 0.1;   // Notification sounds are as short as possible, so that they mask little of what the human says. (0.14 before; the same in nvim_zulip)
 const BACKOFF_BARGE_MS = 300;
 const REPLY_BARGE_MS = 100;        // while a spoken reply is open, a short word like "over" must still become a clip
 const REPLY_MIN_SPEECH_MS = 100;
@@ -79,7 +79,7 @@ export function resampleToWav(frames, fromHz) {
   view.setUint16(20, 7, true); view.setUint16(22, 1, true); view.setUint32(24, TARGET_HZ, true); view.setUint32(28, TARGET_HZ, true);
   view.setUint16(32, 1, true); view.setUint16(34, 8, true); view.setUint16(36, 0, true); ascii(38, 'data'); view.setUint32(42, outLen, true);
   const ratio = fromHz / TARGET_HZ;
-  // 🧑 2026-12-06 a quiet start word (level 0.008-0.011 on the phone) reached the server as 'Oh.': quiet clips are brought up to a level the recognizer is used to (at most 8x)
+  // A quiet start word (level 0.008-0.011 on the phone) was misheard by the server: quiet clips are brought up to a level the recognizer is used to (at most 8x)
   let peak = 0; for (let i = 0; i < total; i++) { const a = Math.abs(flat[i]); if (a > peak) peak = a; }
   const gain = peak > 0 ? Math.min(8, Math.max(1, 0.3 / peak)) : 1;
   for (let i = 0; i < outLen; i++) {
@@ -124,7 +124,7 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
       clipsOut++;
       log('mic', `clip ${clipsOut}: ${Math.round(clipMs)}ms audio, ${Math.round(speechMs)}ms speech, peak ${blob.peak.toFixed(2)}, ${blob.size}B${final ? ' (final)' : ''}`);
       (capturing ? onClip : onCommandClip)(blob, {ms: clipMs, speechMs, clip: clipId++});
-    } else if (!capturing) onDropped?.();   // 🧑 2026-12-10 no loading sound: the onset was reported (barge-in) and nothing else ever followed; the speech is over
+    } else if (!capturing) onDropped?.();   // no loading sound here: the onset was reported (barge-in) and nothing else ever followed; the speech is over
     frames = []; speechMs = 0; silentMs = 0; clipMs = 0; earlySpeechMs = 0;
   }
 
@@ -149,13 +149,13 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     if (!capturing && !frames.length) {   // voice control: only sustained speech (not echo blips) barges in
       if (performance.now() < earconUntilMs) {   // our own chime or prompt must not count as speech: no barge-in, no clip
         if (performance.now() >= speechMuteUntilMs && speaking) { sustainMs += ms; if (sustainMs >= BARGE_MS && !overPromptFired) { overPromptFired = true; log('mic', 'speech over our own prompt: spotters restarted'); onSpeechOnset?.(1); } } else { sustainMs = 0; if (!speaking) overPromptFired = false; }   // but the keyword spotters still restart on a start word spoken over it
-        // 🧑 "the command mode. Not really worked well. It keeps saying 'command not recognized.' ... As soon as the command mode start word ends, whatever it is. After it, should be considered the command."
+        // Whatever is said right after the command word is taken as the command.
         // Inside a session the audio is kept (not heard as speech yet, not dropped): "potato switch to ..." is said straight through the 0.7 s command chime, and its first words used to vanish.
         if (answering) { preroll.push(frame); if (speaking) overPromptMs += ms; while (preroll.length * ms > ANSWER_PREROLL_MS) preroll.shift(); }
         else if (replyMode) { preroll.push(frame); while (preroll.length * ms > REPLY_PREROLL_MS) preroll.shift(); } else preroll = [];
         return;
       }
-      // 🧑 2026-12-25 "it says which agent, and then even if I say something, it doesn't do anything": an answer said over the question is taken as soon as the question is over
+      // An answer said over the question is taken as soon as the question is over
       if (answering && overPromptMs >= ANSWER_MIN_MS) {
         log('mic', `an answer over the question: ${Math.round(overPromptMs)}ms of speech`); overPromptMs = sustainMs = 0; onBarge?.();
         frames = [...preroll, frame]; preroll = []; clipMs = frames.length * ms; speechMs = ANSWER_MIN_MS; silentMs = 0;
@@ -163,7 +163,7 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
       }
       if (!speaking && sustainMs >= 80 && sustainMs < BARGE_MS) log('mic', `near miss: speech ${Math.round(sustainMs)}ms < ${BARGE_MS}ms (level ${level.toFixed(3)}, floor ${noise.toFixed(3)})`);
       sustainMs = speaking ? sustainMs + ms : 0;
-      // 🧑 2026-11-30 "The problem with the command start word is that I need to say it actually loud": a quiet word rarely lasts the 180 ms barge-in, so the spotters (found reliable only when restarted at the speech) never restarted. Any 60 ms of speech restarts them now.
+      // The command word must work at normal loudness: a quiet word rarely lasts the 180 ms barge-in, so the spotters (found reliable only when restarted at the speech) never restarted. Any 60 ms of speech restarts them now.
       if (!sustainMs) earlyOnset = false; else if (!earlyOnset && sustainMs >= EARLY_ONSET_MS) { earlyOnset = true; onSpeechOnset?.(); }
       preroll.push(frame); while (preroll.length * ms > (replyMode ? REPLY_PREROLL_MS : LISTEN_PREROLL_MS)) preroll.shift();   // ring buffer: speech before the decision is kept
       if (sustainMs < (replyMode ? REPLY_BARGE_MS : backoff ? BACKOFF_BARGE_MS : BARGE_MS)) return;
@@ -310,7 +310,7 @@ export function createRecorder({kept, log, partialReady = () => true, pieceMsPer
     /** Throws away the open piece without sending it (its text is already known). */
     drop() { frames = []; speechMs = silentMs = clipMs = 0; emittedSpeechMs = 0; lastEmitSettled = false; },
     /** Noisy-room mode: higher level and longer duration needed to start a start-word clip. */
-    // 🧑 2026-12-10 "it randomly got rid of my input": echo of our own playback set the noisy-room backoff, the stricter detection then missed the human's reply and the
+    // Else input gets thrown away: echo of our own playback set the noisy-room backoff, the stricter detection then missed the human's reply and the
     // empty session timed out. The backoff only guards standby (start-word clips); an open session always listens at the normal margin.
     setBackoff(on) { backoff = on; },
     /** The app asks "Which agent?": what is said over the question is kept as the answer. Not over a question that says thread names, which the microphone could hear as the answer. */

@@ -6,9 +6,9 @@
  *
  * Status: `idle` (nothing queued), `loading` (waiting for audio data), `playing`, `paused`, `blocked` (needs a tap), `error` (will retry).
  */
-import {speechLang} from './i18n.mjs?v=2bcaf59351';
-import {pace as createPace} from './vcore.mjs?v=2bcaf59351';
-import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=2bcaf59351';
+import {speechLang} from './i18n.mjs?v=e2bb60de28';
+import {pace as createPace} from './vcore.mjs?v=e2bb60de28';
+import {createPlayWait, formatWait, formatTts} from './playwait.mjs?v=e2bb60de28';
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const URL_FRESH_MS = 25000;
 const N_SLOTS = 6;      // audio elements, each holding one downloaded bundle: the client's audio cache (bytes themselves cannot be read cross-origin)
@@ -29,8 +29,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   const pace = createPace(core), {ahead: AHEAD, warmChunks: WARM_CHUNKS, warmKeep: WARM_KEEP, loadTimeoutMs: LOAD_TIMEOUT_MS} = pace;   // the core's numbers and rules (`../core/src/pace.rs`: batch sizes and split, which bundle, what counts as heard, where a resume seeks, how far ahead to prepare, the load timeout)
   const h = core.play_new();   // this player's state in the core
   const wait = createPlayWait({onDone: w => { log('lat', formatWait(w)); onWait?.(w); }});   // the wait for audio from a load to the start, split into its steps (`playwait.mjs`)
-  // 🧑 2026-11-30 "The command response is overlapped with playback ... It should be an actor, and the actor should have an internal queue of things, but also drain its queue immediately when requests for cancellation arrive."
-  // 🧑 2026-12-06 "the core owns every sound ... shells only play what the core tells them, and report when it finished": the core's one queue (`../core/src/voice.rs`, `Act::Sound`) decides
+  // Command responses never overlap playback: the audio side is an actor with its own queue, which a cancel drains at once.
+  // All sound is decided by the core; shells just carry it out and report each end. Its one queue (`../core/src/voice.rs`, `Act::Sound`) decides
   // when a prompt, chime or waiting sound plays and pauses reading around it, so a job here starts at once. A cancel (`stopSay`) stops every job running.
   const jobs = new Map();   // job id -> job
   let nextJob = 1, saying = 0, making = 0;   // `making`: prompts being rendered, not yet playing
@@ -48,7 +48,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   let gateHeld = false;
   function releaseGateHold() { if (gateHeld && status === 'paused' && mayPlay() && !saying) { log('audio', 'hold over: resuming'); feed(RESUME); } }
   /** Logs what still runs while `el` stands still (`what`), measured over 0.5 s: only this element, every element, or the page's whole sound.
-   * iPhone log 2026-12-27 20:02, page hidden: a prompt stayed at 0.0 s and a clip took 10 s to `canplay`, both with their files there; the log could not tell which. */
+   * With the page hidden, a prompt may not advance and a clip may take about 10 s to `canplay`, both with their files there; this log tells which. */
   function logStall(what, el) {
     const ctx = kept.mic?.ctx, others = [audio.say, audio.ear, audio.ambient, ...audio.slotEls].filter(e => e !== el && !e.paused);
     const at = () => [performance.now() / 1000, el.currentTime, ctx?.currentTime ?? 0, ...others.map(e => e.currentTime)], before = at();
@@ -64,7 +64,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     playingOn.get(el)?.('replaced');   // a sound still on the element is over
     const began = performance.now(); let again = false;
     const fin = why => { const at = performance.now() - began; if (playingOn.get(el) === fin && at < ms / 2) log('audio', `sound of ${Math.round(ms)}ms over after ${Math.round(at)}ms: ${why ?? 'stopped'}`); if (playingOn.get(el) === fin) { playingOn.delete(el); el.onended = el.onerror = el.onpause = null; if (why === 'overrun') { log('audio', `sound of ${Math.round(ms)}ms not over after ${Math.round(at)}ms (at ${el.currentTime.toFixed(1)}s): stopped`); el.pause(); } } clearTimeout(t); done(); };
-    // 🧑 2026-12-27 "it suddenly played all of them simultaneously after unlocking the screen": an element whose sound the phone froze while locked was given up on but never stopped, so it could sound at the unlock over everything else
+    // Else sounds can all play at once on unlocking the screen: an element whose sound the phone froze while locked was given up on but never stopped, so it could sound at the unlock over everything else
     const t = setTimeout(fin, ms + 1500, 'overrun');
     playingOn.set(el, fin); job.stop = fin;
     setTimeout(() => { if (playingOn.get(el) === fin && !el.currentTime) logStall(`sound of ${Math.round(ms)}ms not begun after 1 s`, el); }, 1000);
@@ -79,7 +79,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   });
   const sayEl = audio.say, earEl = audio.ear, ambientEl = Object.assign(audio.ambient, {loop: true, volume: 0});   // the waiting sound (generated locally on first use)
   let ambientUrl = '', ambientSpans = [], ambientOn = false, ambientPlaying = false, ambientJob = null;
-  // 🧑 2026-12-22 "random. Playing loading sound": the looping element can be started by something else (the OS, media keys, an audio session change) with nothing logging or
+  // Only this player may start the loading sound: the looping element can be started by something else (the OS, media keys, an audio session change) with nothing logging or
   // stopping it. Only this player's own start counts; any other is logged and paused. A property, not a listener: the element is kept across a swap, the newest player owns it.
   ambientEl.onplay = () => { if (ambientPlaying) return; log('audio', 'waiting sound started by something else (OS, media keys): paused'); ambientEl.pause(); };
   let rate = 1, lastTimeMs = 0;
@@ -95,7 +95,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     const fits = p => { const k = p ? voice.chunkIndex(p, it.msgId, it.idx) : -1; return k >= 0 && p.texts[k] === it.text; };
     const svc = voice.bundleFor(it.msgId, it.idx, it.text), local = [...localParts.values()].find(p => p.messageId === it.msgId && it.idx >= p.firstIdx && it.idx < p.firstIdx + p.texts.length);
     const held = p => !!p && slots.some(s => s.ready && s.bundleId === variantId(p));
-    // 🧑 2026-12-06 05:29 log: the service's own bundle arrived while the on-demand one played; the next chunk then belonged to a bundle the slot did not hold, had no end, and played to the end of the audio (17.5 s, 11.7 s, 4.2 s of one 22.6 s bundle):
+    // The service's own bundle can arrive while the on-demand one plays; the next chunk then belongs to a bundle the slot does not hold, has no end, and plays to the end of the audio:
     // a bundle that is loaded and holds the chunk keeps it (the core's rule).
     const inFlight = batches.some(b => b.msgId === it.msgId && it.idx >= b.from && it.idx <= b.to);
     const source = pace.source({serviceFits: fits(svc), serviceLoaded: held(svc), localFits: fits(local) && local !== svc, localLoaded: held(local), localEngine: false, inFlight});
@@ -110,9 +110,9 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   }
 
   /** Asks for the next few chunks of this message in one batch request. */
-  // 🧑 2026-12-06 "silence between 'Now on X' and reading (~4.2 s)": it waited up to 2.5 s (polling every 250 ms) for the service's pre-render of a message no one had asked it to render. No wait now:
+  // To keep the pause after the 'Now on X' notice short: no wait for the service's pre-render of a message no one has asked it to render.
   // the chunk is asked for at once, and the next batch right behind it; a chunk the core warmed ahead (`warmChunks`) or the service rendered is found by `bundleOf` and needs no request.
-  // 🧑 log 2026-11-21 "can't access property "msgId", it is undefined": a new message replaced `items` during the awaits below, so items[i] was gone. The item is held from the start.
+  // A new message replaced `items` during the awaits below, so items[i] was gone. The item is held from the start.
   async function ensureBundle(i) {
     const first = items[i], list = items;
     if (!first) return null;
@@ -122,22 +122,22 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       wait.mark('tts-joined', `${first.msgId}:${first.idx}`);
       return orPrepared(first, firstDone(covering(first)));
     }
-    // the chunks of this message that follow and have no audio yet, up to one being made: those behind it were asked for again (relay, 2026-12-27 20:46: 5 texts asked for twice in one second)
+    // the chunks of this message that follow and have no audio yet, up to one being made: those behind it were asked for again (the relay got the same texts twice)
     const run = [];
     for (let j = i; j < list.length && list[j].msgId === first.msgId && list[j].idx === first.idx + run.length && !bundleOf(list[j]) && !(run.length && covering(list[j]).length); j++) run.push(list[j]);
-    const group = run.slice(0, pace.batch(run.map(g => g.text.length), budgetTight() ? 1 : 0));   // 🧑 "you should dynamically adjust. And. Produce larger pieces as suitable": the core sizes the batch; 🧑 log 2026-12-05 "it gets stuck when playing ... for a particular thread": a batch stops at about 10 s of rendering
-    // 🧑 2026-12-19 "Sometimes the web app takes forever to. Play a play playback." (wait 651421901:0: tts-back +24699ms for 4 chunks in one request, work=24127): the relay renders a
+    const group = run.slice(0, pace.batch(run.map(g => g.text.length), budgetTight() ? 1 : 0));   // Pieces grow as suits the moment: the core sizes the batch; so that playback does not get stuck, a batch stops at about 10 s of rendering
+    // Keeps playback from taking very long to start: the relay renders a
     // request's chunks one after another and answers once, so the first sound waited for the whole batch. The chunk the human waits for now goes alone, the rest right behind it in a
     // second request (posted after it, so the relay starts on it first): first audio after one chunk's rendering, one extra request per cold start, nothing rendered twice.
     const parts = [];   // the core's split (`pace::first_request`)
     for (let at = 0; at < group.length; at += parts.at(-1).length) parts.push(group.slice(at, at + pace.first(group.length - at, at === 0 && status !== 'playing', group[at].idx === 1)));
-    // 🧑 2026-12-22 after "next message" the loading sound played ~16 s: the two POSTs raced, the look-ahead reached the relay first and was rendered whole before the
-    // chunk waited for (relay queued=15538ms). Look-ahead (the second part, or anything asked for while the reading plays) is marked so: the relay renders it after.
+    // Two POSTs can race: the look-ahead reaches the relay first and is rendered whole before the chunk waited for, a long loading sound.
+    // Look-ahead (the second part, or anything asked for while the reading plays) is marked so: the relay renders it after.
     const sent = parts.map((g, i) => sendBatch(g, i > 0 || status === 'playing'));
     return orPrepared(first, sent[0]);
   }
   /** `made` (a request's outcome), or null as soon as the service's own prepared audio for `it` arrives.
-   * Web log 2026-12-26 23:28: that audio was ready 4 s after the wait began, but only the page's own request, delayed by the network, ended the wait (24 s). */
+   * That audio can be ready soon after the wait begins, but if only the page's own request ends the wait, a delayed network makes it much longer. */
   const orPrepared = (it, made) => new Promise((res, rej) => {
     const off = voice.onPrepared?.(() => {
       if (sourceOf(it).source !== 'service') return;
@@ -148,7 +148,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   const covering = it => batches.filter(b => b.msgId === it.msgId && it.idx >= b.from && it.idx <= b.to);
   /** Resolves null as soon as one of the requests `list` has its audio, else the last failure. */
   const firstDone = list => new Promise(res => { let left = list.length; for (const b of list) b.done.then(r => { if (!r || !--left) res(r); }); });
-  // 🧑 2026-12-19 "Sometimes the web app takes forever to. Play a play playback." (reports 2026-12-22 18:01, 19:01, 19:26: "tts-joined", then 9-14 s): the chunk the human now waits
+  // Keeps playback from taking very long to start: the chunk the human now waits
   // for was inside a look-ahead request still rendering, which answers only when all its chunks are made. The chunk is asked for alone as well: the relay renders
   // it before the rest of the look-ahead (or answers from its cache), and whichever answer comes first plays.
   function rush(i) {
@@ -203,7 +203,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     if (!items[i]) return null;
     let entry = clips.get(i);
     if (!entry) {
-      // 🧑 logs 2026-11-22 20:31/22:40 "null is not an object (evaluating 'bundle.part')": when the queue was replaced during ensureBundle's wait, no bundle existed and this threw;
+      // When the queue was replaced during ensureBundle's wait, no bundle existed and this threw;
       // the rejected promise left playback 'loading' forever. The item is held from the start and a missing bundle is an ordinary failure (the core retries).
       const item = items[i];
       entry = {url: (async () => {
@@ -213,7 +213,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         if (!bundle) return {ok: false, error: 'no audio for this chunk yet'};
         let r = await voice.clipUrl(bundle.part, URL_FRESH_MS);
         if (!r.ok) {   // the upload is gone: the service bundle was dropped; render this message's chunks fresh
-          // 🧑 2026-11-30 "it just got stuck. Saying that the clip ... has expired ... seemingly indefinitely": the dead part also sat in localParts, so every retry found it again
+          // Else an expired clip stays stuck: the dead part also sat in localParts, so every retry found it again
           for (const [k, p] of localParts) if (p === bundle.part) localParts.delete(k);
           const retry = await ensureBundle(i);
           if (retry) return retry;
@@ -279,8 +279,8 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     if (myGen !== gen()) return {stale: true};
     if (!r.ok) { if (!r.timedOut) clips.delete(i); return {error: r.error}; }
     wait.mark('audio-url', r.bundle.part.id.slice(-18));
-    // 🧑 "Sometimes the web app takes forever to. Play a play playback." (reports 2026-12-23 21:23, 21:36, 21:48): the link was as old as the clip's preparation (68-123 s; it lives about
-    // a minute), the load failed and the speech was made again. An old link is renewed here; a fresh one costs nothing.
+    // A link is as old as the clip's preparation and lives only about a minute: with an old one the load fails and the speech is made again.
+    // An old link is renewed here; a fresh one costs nothing.
     const link = await voice.clipUrl(r.bundle.part, URL_FRESH_MS);
     if (myGen !== gen()) return {stale: true};
     if (!link.ok) { clips.delete(i); return {error: link.error}; }   // the retry looks again, and has the speech made if the clip is gone (`clipFor`)
@@ -295,7 +295,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
   }
 
   /** Once the playing bundle is fully buffered, loads the next bundle into the idle slot so the hand-over is instant and survives a dead network. */
-  let warming = false, pausedMs = null, aheadNote = '';   // `aheadNote`: how far the last look ahead got, for the wait line (iPhone log 2026-12-28: it could not say why nothing was loaded ahead)
+  let warming = false, pausedMs = null, aheadNote = '';   // `aheadNote`: how far the last look ahead got, for the wait line (else it cannot say why nothing was loaded ahead)
   const unloadable = new Set();   // bundles that failed to load ahead: not tried again at every tick (25 times a second), only when they are played
   async function warmNext() {
     if (warming || !active || status !== 'playing') return;
@@ -307,14 +307,14 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     for (const at of pace.warm(keysFrom(from))) {
       const i = from + at, bundle = items[i] && bundleOf(items[i]);
       if (!bundle || unloadable.has(bundle.part.id) || slots.some(s => s.bundleId === variantId(bundle.part) && s.ready)) continue;
-      // 🧑 "The speech now. Repeats the first half of agent messages. And then ... it just cuts off": pre-loading picked its slot before an await, and playback could load another
+      // Else a message repeats its first half and cuts off: pre-loading picked its slot before an await, and playback could load another
       // bundle into the same slot meanwhile; pre-loading then labelled the slot with its own bundle, so playback later seeked inside the wrong audio. It now picks the slot after the
       // wait, skips slots mid-load, and labels the slot only if its own URL is still the one loaded there.
       aheadNote = 'getting-link';
       const made = await clipFor(i).url, link = made.ok ? await voice.clipUrl(made.bundle.part, URL_FRESH_MS) : made;   // the link may be older than it lives
       const r = link.ok ? {...made, url: link.url} : link;
       const idle = slots.filter(s => s !== active && !(s.loadingUrl && !s.ready)).sort((a, b) => (a.ready ? 1 : 0) - (b.ready ? 1 : 0) || a.used - b.used)[0];
-      // 🧑 log 2026-11-22 21:14 (same complaint): clipFor(i) is cached, so r.url can be an older bundle (a local batch) while bundleOf(items[i]) is now the service's newer one; the slot was
+      // For the same fault: clipFor(i) is cached, so r.url can be an older bundle (a local batch) while bundleOf(items[i]) is now the service's newer one; the slot was
       // labelled with the newer bundle but held the older audio, so playback seeked with the wrong timeline. The label now always comes from the bundle whose URL was loaded.
       if (!r.ok || slots.some(s => s.bundleId === variantId(r.bundle.part) && s.ready)) continue;
       aheadNote = idle ? 'loading' : 'no-free-slot';
@@ -339,7 +339,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     const before = status, beforeIndex = index, gen = core.pl_gen(h), ended = core.pl_ended(), started = core.pl_started();
     status = STATUSES[core.pl_status(h)]; index = items.length ? core.pl_index(h) : -1;
     if (status !== 'paused' || tag === PAUSE || tag === STOP) gateHeld = false; else if (before !== 'paused' && !may) { gateHeld = true; log('audio', `held: ${saying ? 'a prompt is still playing' : 'the human is in a session or speaking'}`); }
-    if (status === 'error' && before !== 'error' && tag === TICK) error = 'no audio after 45 s';   // the core's load stall (`LOAD_STALL_MS`); it printed the last error seen, e.g. an older 'tts timed out' (log 2026-12-18 03:08:37)
+    if (status === 'error' && before !== 'error' && tag === TICK) error = 'no audio after 45 s';   // the core's load stall (`LOAD_STALL_MS`); it printed the last error seen, e.g. an older 'tts timed out'
     if (status !== before) wait.status(status, items[index]?.key);
     if (status !== before) log('audio', `${before} -> ${status}${index >= 0 ? ' item ' + index : ''}${status === 'error' ? ' ' + error : ''}`);
     if (status !== before || index !== beforeIndex || tag !== TICK) onStatus?.({status, index, error, stopped: tag === STOP});   // `stopped`: the app stopped it (a switch, a skip past the end), it did not run out
@@ -452,7 +452,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       if (!on) { ambientJob?.stop?.(); ambientJob = null; return; }   // stopped at once; still queued: it never starts
       if (!unlocked) { ambientOn = false; ambientSpans.pop(); return; }
       if (!ambientUrl) {
-        // 🧑 "I don't like the loading music. It is unclear it means loading ... like existing loading sounds": the familiar phone ringback (440 + 480 Hz, 2 s on, 4 s off), quiet
+        // It must sound clearly like loading: the familiar phone ringback (440 + 480 Hz, 2 s on, 4 s off), quiet
         const hz = 16000, secs = 6, n = hz * secs, pcm = new Int16Array(n), buf = new Float32Array(n);
         for (let i = 0; i < 2 * hz; i++) { const t = i / hz, env = Math.min(1, t / 0.03, (2 - t) / 0.03); buf[i] = env * 0.5 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t)); }
         for (let i = 0; i < n; i++) pcm[i] = Math.round(Math.max(-1, Math.min(1, buf[i] * 0.12)) * 32767);
@@ -460,7 +460,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
         w(0, 'RIFF'); head.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVEfmt '); head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true); head.setUint32(24, hz, true); head.setUint32(28, hz * 2, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true); w(36, 'data'); head.setUint32(40, pcm.byteLength, true);
         ambientUrl = URL.createObjectURL(new Blob([head, pcm], {type: 'audio/wav'}));
       }
-      // 🧑 2026-12-01 "the loading sound must play immediately": a job in the audio actor (never over speech), at full (already quiet) volume from the first sample, no fade-in
+      // The loading sound starts at once: a job in the audio actor (never over speech), at full (already quiet) volume from the first sample, no fade-in
       const job = ambientJob = {speech: false, play: () => new Promise(done => {
         if (ambientJob !== job) { job.start(0); return done(); }   // switched off while queued
         if (!ambientEl.src) ambientEl.src = ambientUrl;
@@ -478,12 +478,12 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
     /** Plays a short synthesized earcon on the speech element (no AudioContext): same output path and level as speech, about -13 LUFS like the clips. */
     earcon(notes, noteS, volume = 0.45) {
       const hz = 24000, gain = volume, n = Math.round(noteS * hz), pcm = new Int16Array(n * notes.length);
-      // a note given as [from, to] glides continuously between the two (🧑 disconnection: "a continuous downward sound")
+      // a note given as [from, to] glides continuously between the two (disconnection: one continuous falling tone)
       let phase = 0;
       notes.forEach((f, k) => { const [a, b] = Array.isArray(f) ? f : [f, f]; for (let i = 0; i < n; i++) { const env = Math.min(1, i / (hz * 0.01), (n - i) / (hz * 0.03)); phase += 2 * Math.PI * (a + (b - a) * i / n) / hz; pcm[k * n + i] = Math.round(Math.sin(phase) * env * gain * 32767); } });
       const head = new DataView(new ArrayBuffer(44)), w = (o, t) => [...t].forEach((c, i) => head.setUint8(o + i, c.charCodeAt(0)));
       w(0, 'RIFF'); head.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVEfmt '); head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true); head.setUint32(24, hz, true); head.setUint32(28, hz * 2, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true); w(36, 'data'); head.setUint32(40, pcm.byteLength, true);
-      // 🧑 2026-11-30 "the notification sound of command mode start is noticeably later than the visual indication. I want that latency to be almost zero":
+      // The command-mode beep must come with the visual change, with almost no latency:
       // an <audio> element decodes a new file first; the microphone's running audio context plays a buffer at once. The element is the fallback (no microphone open).
       const ac = kept?.mic?.ctx, ms = noteS * notes.length * 1000;
       if (ac && ac.state === 'running') {
@@ -523,7 +523,7 @@ export function createPlayer({core, kept, log, voice, onItemStart, onItemEnd, on
       const job = {speech: true, play: () => playToEnd(sayEl, u.url, (r.clip.durationMs ?? 2000) / Math.max(0.5, sayEl.playbackRate || 1), job)};
       return enqueue(job);   // resolves when it starts playing (0 if cancelled first)
     },
-    /** True while a prompt is being made, queued or spoken: no message audio may start (🧑 "they overlap"). */
+    /** True while a prompt is being made, queued or spoken: no message audio may start. */
     saying: () => saying > 0 || making > 0,
     /** Renders prompts ahead in one low-priority request and keeps them in memory (the core's `Warm`). */
     async warmSay(texts) {

@@ -1,28 +1,28 @@
 /** Wires the model, Zulip events, voice service, player, voice control and DOM: feed, playback order, read state, switching, sending. Behavior is described in `design.md`. */
-import {createLog} from './log.mjs?v=2bcaf59351';
-import {createLatency} from './latency.mjs?v=2bcaf59351';
-import {createZulip, createEvents, loadCore} from './zulip.mjs?v=2bcaf59351';
-import {useCore} from './text.mjs?v=2bcaf59351';
-import {createVoice} from './voice.mjs?v=2bcaf59351';
-import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=2bcaf59351';
-import {createPlayer} from './player.mjs?v=2bcaf59351';
-import {createTurn} from './turn.mjs?v=2bcaf59351';
-import {createModel, parsed, itemsOf} from './model.mjs?v=2bcaf59351';
-import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=2bcaf59351';
-import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=2bcaf59351';
-import {store} from './store.mjs?v=2bcaf59351';
-import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=2bcaf59351';
-import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=2bcaf59351';
-import {createReads} from './reads.mjs?v=2bcaf59351';
-import {createVoiceControl} from './voicecontrol.mjs?v=2bcaf59351';
-import {createDictation} from './dictation.mjs?v=2bcaf59351';
-import {rankTopics} from './grammar.mjs?v=2bcaf59351';
-import {createRecent, netKind} from './recent.mjs?v=2bcaf59351';
-import {shouldReport, reportText} from './playwait.mjs?v=2bcaf59351';
-import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=2bcaf59351';
-import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=2bcaf59351';
+import {createLog} from './log.mjs?v=e2bb60de28';
+import {createLatency} from './latency.mjs?v=e2bb60de28';
+import {createZulip, createEvents, loadCore} from './zulip.mjs?v=e2bb60de28';
+import {useCore} from './text.mjs?v=e2bb60de28';
+import {createVoice} from './voice.mjs?v=e2bb60de28';
+import {createSender, createNav, navFromLegacy, appPolicy, READ, createTap, TAP, createDirectives} from './vcore.mjs?v=e2bb60de28';
+import {createPlayer} from './player.mjs?v=e2bb60de28';
+import {createTurn} from './turn.mjs?v=e2bb60de28';
+import {createModel, parsed, itemsOf} from './model.mjs?v=e2bb60de28';
+import {createPhotos, dropped, isLocalPath} from './photos.mjs?v=e2bb60de28';
+import {hideAllAttachments, agentEl, mineEl, setUnread, topicRow, oldRow, ago} from './view.mjs?v=e2bb60de28';
+import {store} from './store.mjs?v=e2bb60de28';
+import {ACCOUNT_KEY, login, completeAccount, ensureRelayMuted} from './account.mjs?v=e2bb60de28';
+import {$, toast, showBanner, hideBanner, bannerKind, flash, drawLevel} from './chrome.mjs?v=e2bb60de28';
+import {createReads} from './reads.mjs?v=e2bb60de28';
+import {createVoiceControl} from './voicecontrol.mjs?v=e2bb60de28';
+import {createDictation} from './dictation.mjs?v=e2bb60de28';
+import {rankTopics} from './grammar.mjs?v=e2bb60de28';
+import {createRecent, netKind} from './recent.mjs?v=e2bb60de28';
+import {shouldReport, reportText} from './playwait.mjs?v=e2bb60de28';
+import {t, applyStatic, onLangChange, setLang, getLang} from './i18n.mjs?v=e2bb60de28';
+import {renderPanel as renderKwPanel, renderHelp as renderKwHelp, valid as validKeywords} from './keywords.mjs?v=e2bb60de28';
 
-const BUILD = 'v2.0-2bcaf59351';
+const BUILD = 'v2.0-e2bb60de28';
 /**
  * One app version. `kept` holds the live resources of the page (microphone, audio elements, keyword scripts), `handoff` the previous version's state (null at first load),
  * `host` the stable shell (`boot.mjs`). Returns `{stop, idle}`: `stop()` tears this version down (the shell removes its timers and listeners) and returns the handoff.
@@ -55,7 +55,7 @@ let lastDelayToastMs = 0;
 const voice = createVoice({zulip, cfg, log, onPosted: () => events.posted(), onPostFailed: atMs => events.postFailed(atMs), onDelay: ms => { if (Date.now() - lastDelayToastMs > 8000) { lastDelayToastMs = Date.now(); toast(t('toast.rateDelay', {s: Math.ceil(ms / 1000)})); } }});
 let current = store.get('voice2-topic', null);
 let autoplay = store.get('voice2-autoplay', true);
-// 🧑 "When the screen is wide enough ... agent selection panel to the left side ... able to be hidden": wide screens dock the picker as a sidebar (non-modal dialog); the choice is per device
+// A hideable left panel: wide screens dock the picker as a sidebar (non-modal dialog); the choice is per device
 const SIDE_MIN_PX = 900;
 const sideMq = window.matchMedia(`(min-width: ${SIDE_MIN_PX}px)`);
 let sideOn = store.get('voice2-side', true), wasDocked = false;
@@ -117,10 +117,10 @@ if (cache) {   // an older build cached channel-topic messages twice (also witho
 
 const turn = kept.turn ??= createTurn({log});   // one tab speaks or listens at a time
 const player = createPlayer({core, kept,
-  log, voice, mayPlay: () => policy.mayPlay({saying: player.saying(), sessionOpen: vctl.holdsReading(), dictating: dictation.active(), tapForce: tap.force(), midMessage, speaking: vctl.userSpeaking()}),   // the core decides (`app.rs`): 🧑 "Speech, simultaneously, before starting playing the next message" ... "they overlap": no message audio while a prompt is made or spoken; 🧑 "it randomly stops in the middle of agent playback": background speech holds only the start of a new message; a play tap overrides it
+  log, voice, mayPlay: () => policy.mayPlay({saying: player.saying(), sessionOpen: vctl.holdsReading(), dictating: dictation.active(), tapForce: tap.force(), midMessage, speaking: vctl.userSpeaking()}),   // the core decides (`app.rs`): no message audio starts while a prompt is being made or spoken; background speech holds back only a new message's start, never one being read; a play tap overrides it
   onItemStart(item) { tap.step(TAP.started); midMessage = !item.last; log('audio', `start ${item.key}`); lat.finish('play:' + item.msgId, 'ready+playing'); navEv(`S ${item.msgId} ${item.idx}`); if (skipTarget) return; reads.started(item.msgId); /* the core reads the earlier unread (was `markRead`, undefined since 667d15e) */ nowMsgId = item.msgId; nowIdx = item.idx; highlight(); if (follow) scrollToNow(); updateJump(); setMediaSession(item); },
   onItemEnd(item) {
-    if (!item) return;   // 🧑 2026-12-02 "TypeError: undefined is not an object (evaluating 'item.last')": the queue was replaced before the end of the old one was reported
+    if (!item) return;   // Else a TypeError on `item.last`: the queue was replaced before the end of the old one was reported
     if (item.last) midMessage = false;
     if (item.last) nav.msgs(current, planMsgs());   // the core moves the position past the chunk heard: into the next message as listed now
     navEv(`E ${item.msgId} ${item.idx}`);
@@ -265,7 +265,7 @@ async function loadTopic(topic, asked = askTopic(topic)) {
   if (!r.ok) return {fresh: [], arrived: []};
   const had = model.messages(topic).filter(m => !m.local).map(m => m.id), got = r.data.messages.map(m => m.id);
   const fresh = r.data.messages.map(ing).filter(addFetched);
-  // 🧑 2026-12-19 "replay the previous message ... when the connection is unstable": a message deleted while the event queue was lost stays cached; gone from the history it was deleted.
+  // A message deleted while the event queue was lost stays cached; gone from the history it was deleted.
   // Which are gone and which arrived is the core's (`reads::reload`, nvim's too).
   const {vanished, arrived} = reads.reload(had, got, r.data.found_oldest ? 0 : got.length ? Math.min(...got) : null);
   for (const id of vanished) onMessageDeleted(id, true);
@@ -317,13 +317,13 @@ async function loadTopics(unreadByTopic, asked = askTopics(cfg.streamId)) {
 async function onInit(state, isResync) {
   if (cfg.relayStreamId) { voice.backfill(); voice.catchUp(); }   // results posted while the queue was being re-registered
   const unread = new Map(), idsByTopic = new Map();
-  // 🧑 2026-12-25 "It takes forever to connect": about 20 requests went one after another (4-10 s on the phone). What needs no other answer is asked at once; the answers are still taken in the order below.
+  // About 20 requests one after another made connecting take seconds on a phone. What needs no other answer is asked at once; the answers are still taken in the order below.
   const shown = current, asked = {topic: shown && askTopic(shown), topics: askTopics(cfg.streamId), recent: askRecent()}, ownAsked = (state.unread_msgs?.streams ?? []).length
     ? zulip.call('GET', 'messages', {anchor: 'newest', num_before: 1000, num_after: 0, narrow: [{operator: 'sender', operand: cfg.humanId}, {operator: 'is', operand: 'unread'}], apply_markdown: false}) : null;
   await loadChannels();
   // the human's own messages are never unread: Zulip lists them as unread when posted through the API without read_by_sender; ids carry no sender, so ask for them when a topic's sender_ids includes the human
   let own = new Set();
-  if (ownAsked) {   // was: only when a topic's sender_ids named the human; Zulip omits sender_ids, so own unread messages counted as unread and sorted their threads up (🧑 2026-11-29)
+  if (ownAsked) {   // was: only when a topic's sender_ids named the human; Zulip omits sender_ids, so own unread messages counted as unread and sorted their threads up
     const r = await ownAsked;
     if (r.ok) { own = new Set(r.data.messages.map(m => m.id)); if (own.size) { log('read', `${own.size} of the human's own messages were unread: marking read`); zulip.call('POST', 'messages/flags', {messages: [...own], op: 'add', flag: 'read'}); } }
   }
@@ -381,7 +381,7 @@ function onEvent(event) {
 }
 
 // ---- urgent messages ----
-// 🧑 "Just like the Neovim version, the web app should also produce some sort of notification while it is open when there is an urgent message ... a way to switch to that urgent message easily ... the same kind of pop up [as] the new version available pop up"
+// While the app is open, an urgent message shows a pop-up like the one for a new version, from which it is easy to jump there (as in Neovim).
 let urgentTopic = null;
 function showUrgent(m) {
   urgentTopic = m.subject;
@@ -389,7 +389,7 @@ function showUrgent(m) {
   $('urgent-text').textContent = t('urgent.banner', {topic, text});
   $('urgent').hidden = false;
   log('app', `urgent message in ${m.subject}: pop-up shown`);
-  // 🧑 2026-11-30 "It overlaps with whatever that it's playing. What should happen is that it should wait until the current thing stops playing": a message being read finishes first (onItemEnd / onIdle run it)
+  // An urgent switch never cuts off speech: a message being read finishes first (onItemEnd / onIdle run it)
   try { if (document.visibilityState === 'hidden' && globalThis.Notification?.permission === 'granted') new Notification(t('urgent.notify', {topic}), {body: text, tag: 'urgent-' + m.subject}); } catch { /* not supported */ }
   vctl.urgent(topic);   // the core releases the beeps and the spoken topic when the human is neither speaking nor in a session
 }
@@ -435,7 +435,7 @@ function onNewAgentMessage(m) {
 /** The answer to the human's own "new chat" or "new agent": they wait for that thread, so it opens without this line being heard first, as in Neovim. */
 const isOpened = m => /^(Agent started|Chat opened)\.$/.test(parsed(m).body.trim());
 /** Hands a `[switch: TASK]` line to the core: it waits for its message to be heard, or fires now when nothing will read it here
- * (🧑 2026-12-25 "The new chat function redirection to the chat thread works on Neovim plugin, but not the web app"). */
+ * (the redirection to the new chat's thread, as in the Neovim plugin). */
 function offerDirective(m, {willRead, idle, read = !!m.flags?.includes('read')}) {
   const to = parsed(m).switchTo;
   if (!to || m.subject !== current) return;
@@ -463,7 +463,7 @@ function replaceNode(m) {
   fresh.dataset.id = m.id; node.replaceWith(fresh); els.set(m.id, fresh);
 }
 /** Adds a fetched message; returns whether it was new. The server's text wins over a cached copy: an edit made while the page was not running
- *  (🧑 2026-12-13, likely cause of message 649800555 shown cut at "but") never reached this page as an event. */
+ *  (a likely cause of a reply shown cut in the middle) never reached this page as an event. */
 function addFetched(m) {
   const old = model.find(m.id);
   if (old && typeof m.content === 'string' && old.content !== m.content) onMessageEdited(m.id, m.content);
@@ -502,7 +502,7 @@ function readFrom(id, chunk) {
 
 // ---- reading ----
 function playFrom(m, idx = 0) {
-  // 🧑 2026-12-02 "the audio playing is from the agent before the switch, not the one on screen": delayed starts (700 ms after an edit or delete, a skip burst) captured the thread left; only the thread on screen plays
+  // Only audio of the thread on screen may play: delayed starts (700 ms after an edit or delete, a skip burst) captured the thread left
   if (m.subject !== current) { log('app', `not playing ${m.id}: its thread ${m.subject} is not the one on screen (${current})`); return; }
   playNav(navAsk(`F ${m.id} ${idx}`));
 }
@@ -518,7 +518,7 @@ function playNav(o) {
   return true;
 }
 
-// 🧑 "I need a way to pause the. Play, so I can think": a spoken pause holds until "resume"/"play" or until something plays again; ending a voice session no longer undoes it.
+// The human can pause playback to think: a spoken pause holds until "resume"/"play" or until something plays again; ending a voice session no longer undoes it.
 // The human's hold and the play tap's override are the core's (`tap.rs`, migration step 4): the shell reports taps and carries out what it answers.
 let midMessage = false;   // a message is being read and has chunks left
 function holdPlayback(on) { tap.step(TAP.hold, {on}); log('app', on ? 'playback held by pause' : 'playback hold released'); }
@@ -528,7 +528,7 @@ function gateCtx() {
 }
 /** `asked`: the human said "play" (or the core goes on with what they asked for), so it reads with autoplay off too. */
 function resumeAfterPause(asked = false) {
-  const gate = policy.resumeGate(gateCtx());   // the core decides (`app.rs`): a hold stays, the mic must be quiet 🧑 "playback began over the human's speech", a chime finishes first
+  const gate = policy.resumeGate(gateCtx());   // the core decides (`app.rs`): a hold stays, the mic must be quiet (playback never starts while the human talks), a chime finishes first
   if (gate < 0) { log('app', 'held by pause: not resuming'); return; }
   if (gate > 0) { clearTimeout(resumeAfterPause.t); resumeAfterPause.t = setTimeout(resumeAfterPause, gate, asked); return; }
   player.unlock(); setFollow(true); if (nowMsgId !== null) scrollToNow();
@@ -544,7 +544,7 @@ const OTHER_TAB_RETRY_MS = 3000;
 function pausedAcrossSwap() {
   return !!(tap.hold() && player.position().status === 'idle' && navCut());
 }
-/** 🧑 2026-12-27 "After switching to an agent, it just was silent": with autoplay off a switch says why nothing plays, or that nothing is new (the core's rule, `app.rs` `after_switch`). */
+/** With autoplay off a switch says why nothing plays, or that nothing is new (the core's rule, `app.rs` `after_switch`). */
 function tellHeld() {
   if (heldSwitch !== current || autoplay) return;
   const unread = model.unreadAgentMessages(current).length > 0;
@@ -574,8 +574,8 @@ function maybeAutoplay(asked = false) {
   const queue = a.play?.queue ?? [];
   if (!queue.length) {
     hideBanner();
-    // 🧑 "after I've just switched agent, [I need to know] whether I'm expecting something to play or not": nothing to play here -> the end-of-queue sound and a note
-    // 🧑 2026-12-14 "the final message just has a pending item change ... it also doesn't play any indicator sound of a finish": unread messages with nothing to say (an amh
+    // After a switch the human must know whether to expect playback: nothing to play here -> the end-of-queue sound and a note
+    // Finishing the thread must be audible: unread messages with nothing to say (an amh
     // footer) were reached and are now read: that is the end of this thread's messages, so the end-of-messages beep, as after a reading
     if (switchedTo === current && a.heard.length) { switchedTo = null; log('audio', `switched to ${current}: unread messages with nothing to say, read: end beep`); vctl.queueEnd(); }
     else if (switchedTo === current && model.isLoaded(current)) { switchedTo = null; log('audio', `switched to ${current}: nothing to play`); vctl.cue('nothing'); toast(t('toast.nothingNew')); }
@@ -603,7 +603,7 @@ function endOfQueue() {
 function jump(direction, whole = false, noRestart = false, defer = false, count = 1) {
   log('app', `skip ${direction * count}${whole ? ' message' : ''}`);
   navEv(`P ${Math.round(player.currentTime() * 1000)}`);
-  // 🧑 "It wraps back when skipping next from the end ... Skipping forward at the end should just run out instead of wrapping to the beginning": the core goes only to an unread chunk or past the last heard one, else reading ends.
+  // Skipping past the end stops reading and never wraps around: the core goes only to an unread chunk or past the last heard one, else reading ends.
   const r = navAsk(`N ${whole ? 1 : 0} ${direction} ${count} ${noRestart ? 0 : 1} - ${defer ? 1 : 0}`);
   if (r.nothing) return toast(t('toast.noAgentMsgs'));
   if (r.end) { endOfQueue(); return; }   // skipping past the last chunk ends reading: nothing plays, nothing wraps around
@@ -625,14 +625,14 @@ let loading = null;   // the shown thread whose history is being fetched for the
 function interrupted(reason) { log('audio', `interrupted: ${reason}`); vctl.cue('interrupted'); }
 /**
  * The reading waits for its audio: 'loading' and 'error' (retrying). Not 'blocked': that waits for a tap (its banner says so), not for audio. Paused is the human's or the
- * connection's; offline the core says "connection lost" once instead of the waiting sound (🧑 "lost connection when no message is playing gives the same sound. That's confusing.").
+ * connection's; offline the core says "connection lost" once instead of the waiting sound.
  */
-// 🧑 2026-12-27 "As soon as it registers, and opens up that thread, it should say, now at agent ... If it's loading, it should play loading sound": in voice control, also while the
+// In voice control the switch is announced ("Now at agent ...") once the thread opens, with the loading sound while it loads: also while the
 // history of a thread never shown before is fetched
 function reportLoading(status) { const on = status === 'loading' || status === 'error' || (loading === current && loading !== null && vctl.enabled()); if (on !== loadingSent) { loadingSent = on; vctl.loading(on); } }
 setInterval(() => {
   if (vctl.holdsReading()) tap.step(TAP.inputOpen);   // the override lasts until the next input session
-  // 🧑 "it randomly stopped again": a new message held at its start because of background speech stayed paused for a minute; it starts once that speech is over
+  // A new message held at its start because of background speech must not stay paused: it starts once
   if (policy.holdOver(gateCtx())) { log('audio', 'hold for speech over: continuing'); player.resume(); }   // not silenced by background speech: only an open input session or dictation mutes it
   // iOS can pause the core's waiting sound on its own (audio session change): platform work, the pad is restarted while the core wants it
   if (player.ambientKeep()) log('audio', 'waiting sound had stopped by itself: restarted');
@@ -673,11 +673,11 @@ turn.onLost = () => {
 let lastTransport = {status: 'idle'};
 function renderTransport({status, error, stopped = false}) {
   lastTransport = {status, error};
-  // 🧑 2026-12-02 "playback replayed the end of a message three times" (log 18:38:59): the queue ran out (the last chunk is not reported ended until after this) and the core's pending resume found that chunk as the
+  // Keeps a message's last part from replaying: the queue ran out (the last chunk is not reported ended until after this) and the core's pending resume found that chunk as the
   // paused one and played it again. A finished or stopped queue has nothing paused: only status 'paused' does.
   const prevStatus = lastStatus;
   lastStatus = status;   // before the core hears of it: its answer (Play) can change the player at once, and that change comes back here with this same status
-  // 🧑 "no idea whether it just got stuck or it's finished", then "instead of using words for end of message, we should revert back to the beeping": the reading ran out by itself (not `stop()`: a switch, a skip past the end).
+  // The end is marked by beeps, not words, so it is clear that playback finished rather than stalled: the reading ran out by itself (not `stop()`: a switch, a skip past the end).
   // Before the core hears of the idle: its beep holds a resume due now (the last chunk is reported ended only after this), see endOfQueueResumeDoesNotReplay.
   if (status === 'idle' && prevStatus === 'playing' && !stopped) { log('audio', 'queue finished: end beep'); vctl.queueEnd(); }
   if (status !== prevStatus) { if (['loading', 'playing'].includes(status)) turn.take(); vctl.playback(status); }
@@ -710,7 +710,7 @@ function renderPrevButton() {
 }
 /** Next thread with unread messages, in the picker's order (after the current one, wrapping round). */
 function switchNextUnread(named) {
-  // 🧑 "It should switch to the top of the list ... not the one after the agent on the list ... the next highest priority thing": the first thread of the
+  // Switching next goes to the highest priority, not the one following the current agent: the first thread of the
   // list as shown (urgent unread, other unread, then by priority) that is not the current one
   // the core decides (`SwitchNext(name)`: the top of the list it was given, which is this list); the same rule is the fallback and the button's
   const next = (typeof named === 'string' && named && model.topics(true).find(t => t.name === named && t.name !== current)) || rank('').map(x => x.t).find(t => t.name !== current);
@@ -732,11 +732,11 @@ let heldSwitch = null;   // the same with autoplay off, until the human is told 
 let switchedTo = null;   // the thread just switched to, until autoplay says whether anything plays there
 function switchTopic(topic, confirmed = false) {
   if (topic === urgentTopic) hideUrgent();
-  // 🧑 "make the urgent channels just redirect the human to the real channels": an urgent-channel thread opens the agent's AMH thread of the same
+  // Urgent-channel threads only redirect to the real channel: an urgent-channel thread opens the agent's AMH thread of the same
   // name, and its urgent notices count as read
   { const real = topic && vctl.redirect(topic);
     if (real) {
-      // 🧑 "correctly mark that redirection as already being read, which would make it so that it does not redirect again": every message of the urgent thread, on the server too
+      // Marked read, else it would redirect a second time: every message of the urgent thread, on the server too
       const notices = model.unreadBefore(topic, Number.MAX_SAFE_INTEGER);
       if (notices.length) reads.mark(READ.hand, notices.slice(-1));
       zulip.call('POST', 'messages/flags/narrow', {anchor: 'newest', num_before: 1000, num_after: 0, narrow: topicQuery(topic), op: 'add', flag: 'read'});
@@ -750,7 +750,7 @@ function switchTopic(topic, confirmed = false) {
   lat.finish('switch', 'switched');
   if (topic === current) { closePicker(); return; }
   player.stop();
-  tap.step(TAP.hold, {on: false});   // a pause belongs to the thread left, as in the core (`ThreadChanged` clears `user_held`) and Neovim: else the core's Play is refused here over and over (🧑 2026-12-27 "It did not play anything after switching next")
+  tap.step(TAP.hold, {on: false});   // a pause belongs to the thread left, as in the core (`ThreadChanged` clears `user_held`) and Neovim: else the core's Play is refused here over and over (nothing would play after switching next)
   clearTimeout(skipTimer); skipTarget = null; clearTimeout(maybeAutoplay.t); clearTimeout(resumeAfterPause.t); navEv('H');   // nothing scheduled for the thread left starts later; the core keeps where it stopped
   nowMsgId = null; directives.switched(); hideBanner();
   vctl.leavingThread?.();   // an open voice reply's text is not left in this thread's saved draft (the core draws it where the reply goes)
@@ -769,7 +769,7 @@ function switchTopic(topic, confirmed = false) {
   lat.finish('switchfeed', model.messages(topic).length ? 'from-cache' : 'EMPTY-cache');
   vctl.announceSwitch(topic, confirmed);   // before any playback starts: the click or "Now on X" is sequenced ahead of the messages, never over them
   if (model.messages(topic).length) maybeAutoplay();
-  // 🧑 2026-12-25 "Latency for switching agents is too high": the speech of the first unread message was asked for only when "Now on X" had ended (1.6 s of silence then); it is made while that plays
+  // To cut the delay of an agent switch: the speech of the first unread message was asked for only when "Now on X" had ended (leaving a silence); it is made while that plays
   if (autoplay) { const m = model.unreadAgentMessages(topic)[0]; if (m) player.prepare(itemsOf(m)[0]); }
   loadTopicUntilLoaded(topic);
   renderUnread();
@@ -814,7 +814,7 @@ async function runSwitch({switch: sw, persist}) {
 }
 
 const rank = (query, all = false) => rankTopics(model.topics(all), query);
-/** Whether the list shows the old threads too (🧑 2026-12-25 "two separate lists"); a search always looks through both. */
+/** Whether the list shows the old threads too (a separate list); a search always looks through both. */
 let showOld = false;
 
 function openPicker() {
@@ -904,7 +904,7 @@ function navigate({dir, whole, count, restart, unread, end}) {
     playNav(navAsk('G'));   // nothing heard: the core goes to the previous message, as in nvim
     return;
   }
-  // 🧑 "Every time we skip backward, it starts playing the older playback multiple times": all the steps go to the core at once, then one play
+  // Repeated back-skips must not start older playback over and over: all the steps go to the core at once, then one play
   jump(dir, whole, true, false, count);   // by voice, "back" always means the previous chunk; "again" (0) the chunk playing or heard last
 }
 
@@ -920,7 +920,7 @@ const dictation = createDictation({
 $('composer').onsubmit = event => {
   event.preventDefault();
   if (dictation.active()) { dictation.stop({send: true}); return; }
-  // offline it waits in the thread and goes by itself, once, as spoken replies and Neovim's do (panel 2026-12-23; its objection: a reply that waited for hours may no longer fit)
+  // offline it waits in the thread and goes by itself, once, as spoken replies and Neovim's do (a known objection: a reply that waited for hours may no longer fit)
   if (!zulip.isOnline() && draftEl.value.trim()) { toast(t('offline.queued')); log('app', 'send while offline: waits for the connection'); }
   send();
 };
@@ -937,7 +937,7 @@ function enqueue(local) {
   locals.set(local.topic, [...(locals.get(local.topic) ?? []), local]);
   saveOutbox();
   if (local.topic === current) {   // a voice reply bound to the thread it was dictated in may go to a thread no longer shown
-    // 🧑 2026-12-23 "After input mode finishes on the web app, it scrolls to the bottom. Don't do that. Just stay where you are. Because I may do input in the middle of reading"
+    // A finished reply must not scroll to the bottom: the human may be dictating while reading further up.
     const stick = atBottom() || !local.items;
     feed.querySelector('#empty')?.remove();
     feed.append(localEl(local));
@@ -994,7 +994,7 @@ function removeLocal(l) { locals.set(l.topic, (locals.get(l.topic) ?? []).filter
 function refreshLocal(l) { if (l.topic !== current) return; const old = l.node; const fresh = localEl(l); old?.replaceWith(fresh); }
 
 let sending = 0, sendBusyTimer = 0;
-/** The send button spins while a typed message's post is running (at most 20 s: 🧑 "the send button keeps spinning"). Voice replies wait on the relay for up to 90 s; their state shows on the message bubble, not here. */
+/** The send button spins while a typed message's post is running (at most 20 s) so it never spins for ever. Voice replies wait on the relay for up to 90 s; their state shows on the message bubble, not here. */
 function sendBusy(d) {
   sending = Math.max(0, sending + d);
   $('send').classList.toggle('busy', sending > 0);
@@ -1032,7 +1032,7 @@ async function postLocal(l) {
   if (l.items) {
     const v = await voice.sendVoice({sendId: l.sendId, topic: topicOf(l.topic), streamId: streamOf(l.topic), items: l.items, cancelWord: vctl.cancelWord(), commandWord: vctl.commandWord(), zhWords: vctl.zhWords(), lang: getLang()});
     if (v.ok && v.empty) { cue('empty'); toast(v.discarded ? t('toast.cancelled') : t('toast.nothingRecognised')); }
-    // 🧑 2026-12-22 "fix this bug forever. Make sure it never comes back": words the relay discarded come back into that thread's compose box, never lost
+    // Words the relay discarded come back into that thread's compose box, never lost
     if (v.ok && v.discarded && v.kept) {
       const key = 'voice2-draft:' + l.topic, add = (d) => [String(d ?? '').trimEnd(), v.kept].filter(Boolean).join('\n');
       if (l.topic === current) { draftEl.value = add(draftEl.value); autosize(); saveDraft(); } else store.set(key, add(store.get(key, '')));
@@ -1061,7 +1061,7 @@ async function checkLocal(l) {
 function renderRate() { $('rate').textContent = rate.toFixed(1) + '×'; $('slower').disabled = rate <= 0.5; $('faster').disabled = rate >= 3; $('set-rate').value = rate; $('set-rate-text').textContent = rate.toFixed(1) + '×'; }
 function setRate(value) { rate = Math.round(Math.min(3, Math.max(0.5, value)) * 10) / 10; player.setRate(rate); store.set('voice2-rate', rate); renderRate(); }
 function renderAuto() { $('auto').setAttribute('aria-pressed', String(autoplay)); $('set-auto').checked = autoplay; }
-/** `by`: button, settings, key or voice. An accidental tap was noticed only as silence (2026-12-27), so a change is logged and, in voice control, said. */
+/** `by`: button, settings, key or voice. An accidental tap was noticed only as silence, so a change is logged and, in voice control, said. */
 function setAutoplay(value, by) {
   autoplay = value; heldSwitch = null; store.set('voice2-autoplay', value); vctl.autoplayChanged();
   log('app', `autoplay ${value ? 'on' : 'off'} (${by})`); toast(t(value ? 'toast.autoplayOn' : 'toast.autoplayOff'));
@@ -1115,7 +1115,7 @@ $('picker').addEventListener('close', () => { pickerClosedMs = Date.now(); });
 function fitPicker() {
   const p = $('picker'), v = window.visualViewport;
   if (!p.open || !v || docked()) return;
-  // 🧑 "The list still does not. Grow from the bottom up": the picker was pinned to the top of the visible area; it now sits on the bottom edge (just above the keyboard) and grows upward.
+  // The list grows upward: the picker was pinned to the top of the visible area; it now sits on the bottom edge (just above the keyboard) and grows upward.
   p.style.position = 'fixed'; p.style.top = 'auto'; p.style.bottom = Math.max(0, window.innerHeight - v.offsetTop - v.height) + 'px'; p.style.margin = '0 auto'; p.style.maxHeight = Math.max(160, v.height - 8) + 'px';
   p.firstElementChild.style.maxHeight = p.style.maxHeight;
 }
@@ -1155,7 +1155,7 @@ $('set-auto').onchange = e => setAutoplay(e.target.checked, 'settings');
 // ---- language: the interface, spoken prompts and speech hints follow it; the voice keywords stay English ----
 $('set-lang').value = getLang();
 $('set-lang').onchange = e => setLang(e.target.value);
-// 🧑 2026-12-20 "some way for the user to. Switch back to an earlier version ... very easy too. Like perhaps, like a picker.": deploy.sh keeps the last
+// A picker reopens an older build: deploy.sh keeps the last
 // builds under /v/<version>/ (versions.json lists them); picking one opens it there, where it never swaps itself to the newest; "newest" goes back to /.
 async function renderVersions() {
   const sel = $('set-version'), mine = BUILD.replace(/^v2\.0-?/, ''), pinned = /\/v\/[0-9a-f]{10}\/$/.test(location.pathname);
@@ -1178,8 +1178,8 @@ $('set-rate').oninput = e => setRate(+e.target.value);
 $('settings').onclick = () => { $('account-text').textContent = `${cfg.email} · ${cfg.site} · ${BUILD}`; $('settings-sheet').showModal(); };
 $('reload').onclick = () => reloadNewest();
 // ---- stored keyword models ----
-const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=2bcaf59351'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
-$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=2bcaf59351'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
+const renderModels = async () => { const {storedModels} = await import('./kws.mjs?v=e2bb60de28'); const m = await storedModels(); $('models-info').textContent = t('models.info', {en: m.en.toFixed(1), zh: m.zh.toFixed(1), shared: m.shared.toFixed(1)}); };
+$('del-model').onclick = async () => { const {deleteModels} = await import('./kws.mjs?v=e2bb60de28'); const lang = getLang() === 'zh' ? 'zh' : 'en'; await deleteModels(lang); log('app', `deleted the stored ${lang} keyword model`); toast(t('models.deleted')); renderModels(); };
 $('clear-cache').onclick = async () => { try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no Cache Storage */ } log('app', 'cache cleared by the user; reloading'); location.reload(); };
 $('settings').addEventListener('click', () => { renderModels(); });
 $('sign-out').onclick = () => { if (confirm(t('sign-out.confirm'))) { try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* ignore */ } location.reload(); } };
@@ -1205,11 +1205,11 @@ function renderConn(info) {
   lastState = info.state;
   const limited = !!zulip.rateLimitedForMs(); if (limited && !wasLimited) cue('limited'); wasLimited = limited;
   const down = info.state === 'retrying' || info.state === 'offline';
-  const conn = info.state === 'live' || info.state === 'offline' ? info.state : 'retrying';   // the core says "connection lost" once and "reconnected" (🧑 "say connection lost once, then silence")
+  const conn = info.state === 'live' || info.state === 'offline' ? info.state : 'retrying';   // the core says "connection lost" once and "reconnected"
   if (conn !== connSent && (connSent !== null || conn !== 'retrying')) { connSent = conn; vctl.conn(conn); }
   zulip.setOnline(!down, info.state === 'offline');
   document.body.classList.toggle('offline', down);
-  // 🧑 "when we lose connection while playing ... play the loading sound, and as soon as we get a connection back, resume, unless that's cancelled"
+  // a connection lost during playback gets the loading sound, and playback resumes by itself once the network returns, unless cancelled
   // only a real outage ending revives failed sends: the connection reports "live" every poll and every 3 s, and a kick (a frozen page) goes live -> connecting -> live without being down;
   // sending "online" on each of those turned a failed send back to "Sending..." within milliseconds, so the human never saw it fail or got a Retry button
   if (info.state === 'live' && wasDown) sendStep(7, []);
@@ -1340,7 +1340,7 @@ const events = createEvents({core, zulip, log, eventTypes: ['message', 'update_m
 
 // Blank-feed watchdog and uncaught errors ship the debug log to the server.
 let lastErrLogMs = 0;
-/** 🧑 2026-12-18 "Sometimes the web app takes forever to ... play a playback. I think we should just embed something in the client side that reports these things automatically":
+/** Slow playback is reported by the client itself:
  * a wait for audio over `SLOW_MS` (not counting time held for the human) sends its breakdown and the log lines around it as the log "auto: slow playback",
  * at most once per 10 minutes (across reloads) and never on a metered network (the same check as the recent voice). */
 function reportSlowPlayback(w) {
@@ -1446,11 +1446,11 @@ document.addEventListener('pointerdown', e => { const b = e.target.closest?.('bu
 // ---- live update: when a newer build is published, swap to it inside this page once idle (no reload: a reload loses the microphone until a tap) ----
 let updateShown = false, latestBuild = '', failedBuild = '', swapping = false;
 /** Nothing is going on that a swap would cut: no playback, input session, unsent message or open dialog, and the event connection is live. */
-// 🧑 2026-11-30 "the live reload could pretty much happen anywhere ... the plane flying while swapping parts in": playback no longer blocks a swap (the new version resumes the chunk); only an open input session, speech or a send in flight does
-// 🧑 2026-12-02 "the live swap waits for idle and the human is never idle" (log 18:43: still on the old build with idle=false): nothing blocks a swap any more. Playback, an input or command session,
+// A live swap can happen almost at any time: playback does not block it (the new version resumes the chunk), nor does waiting for an idle moment, which may never come.
+// Playback, an input or command session,
 // a manual dictation and the draft are carried over (`stop` / the handoff below); sends in flight are saved and resent by the next version.
-// 🧑 2026-12-26 "I was cut off mid input again ... never let this happen again": the clips of a reply still being transcribed are not carried over, so a swap waits for the end of an open
-// reply and of its transcription (minutes at most, `REPLY_WAIT_MS`), and for a dictation by hand. A reading and a typed draft go on in the next version: they never held it back since 2026-12-02.
+// Input must never be cut off: the clips of a reply still being transcribed are not carried over, so a swap waits for the end of an open
+// reply and of its transcription (minutes at most, `REPLY_WAIT_MS`), and for a dictation by hand. A reading and a typed draft go on in the next version and never hold it back.
 // A session that never ends (a room that is never quiet) holds it at most `SWAP_WAIT_MS`: then its words go on in the next version, once no clip is under way.
 const SWAP_WAIT_MS = 600_000;
 let swapWaiting = 0;
@@ -1463,12 +1463,12 @@ async function checkForUpdate() {
     const latest = r.ok ? (await r.text()).trim() : '';
     if (/^[0-9a-f]{10}$/.test(latest) && latest !== mine) {
       latestBuild = latest;
-      if (!updateShown) { updateShown = true; log('app', `update available: ${mine} -> ${latest}`); }   // 🧑 2026-12-06 no "tap to reload": the swap below happens at once, mid-playback or mid-session, and carries the core's state over
+      if (!updateShown) { updateShown = true; log('app', `update available: ${mine} -> ${latest}`); }   // no "tap to reload": the swap below happens at once, mid-playback or mid-session, and carries the core's state over
     }
   } catch { /* offline: try again later */ }
   swapWhenIdle();
 }
-/** 🧑 "The web app should not refresh itself. It should live reload the script it's running." and "when the browser page reloads ... the pad loses its ability to get voice ... in voice control, the user does not click": swaps the app code in place (`boot.mjs`), also while voice control is on. A refused or failed swap keeps this version running. */
+/** Updates must not reload the page, which would lose the microphone until a tap: swaps the app code in place (`boot.mjs`), also while voice control is on. A refused or failed swap keeps this version running. */
 /** Reload into the newest version: the kept page would open the version before. */
 async function reloadNewest() { try { for (const k of await caches.keys()) if (k.startsWith('shell-')) await caches.delete(k); } catch { /* no Cache Storage */ } location.reload(); }
 async function swapWhenIdle() {
@@ -1511,7 +1511,7 @@ if (handoff) {
   if (nowMsgId !== null) highlight();
   feed.scrollTop = handoff.scrollTop;
   if (handoff.dict) dictation.restore(handoff.dict);
-  // 🧑 2026-12-22 "random. Playing loading sound ... It's just idle": the restored core still believed the old player's audio was loading, and this player reports changes
+  // Else the loading sound plays while idle: the restored core still believed the old player's audio was loading, and this player reports changes
   // only; idle, it never said "not loading" and the waiting sound looped. After the restore it tells its own state once.
   setTimeout(() => { vctl.resume(handoff.vc); loadingSent = null; reportLoading(player.position().status); log('audio', `loading told to the restored core: ${loadingSent}`); }, 400);
   if (handoff.wasPlaying) setTimeout(resumeAfterPause, 300);   // playback carries on from the chunk it was in

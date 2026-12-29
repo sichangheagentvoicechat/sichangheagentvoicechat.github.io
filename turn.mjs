@@ -1,5 +1,5 @@
 /**
- * One tab of this browser speaks or listens at a time (playtest 2026-12-23: with the app open in two tabs a message was read aloud by both at once).
+ * One tab of this browser speaks or listens at a time (with the app open in two tabs a message was read aloud by both at once).
  * A tab has the turn while it reads aloud, listens or dictates; it is a Web Lock, so a closed or crashed tab loses it by itself.
  * `ask()`: take it if no other tab has it. `take()`: take it from the other tab too (the human pressed play or listen here); that tab's `onLost` runs. `free()`: give it back, a moment later
  * (`ask()` or `take()` meanwhile keeps it). A browser without Web Locks, or one that refuses, behaves as if there were no other tab.
